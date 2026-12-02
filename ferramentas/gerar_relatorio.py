@@ -326,6 +326,7 @@ def capa_e_sumario(entrega: Entrega) -> str:
         f'<div class="capa"><h1>Link de Comunicação SDR<br>{html.escape(entrega.titulo)}</h1>'
         "<p>SCM22108 Sistemas de Comunicação, Engenharia Eletrônica, IFSC</p>"
         "<p>Gabriel de Oliveira Peres, matrícula 201920800001</p>"
+        "<p>Heitor Sampaio Mendes, matrícula 202310207570</p>"
         f"<p>{date.today():%d/%m/%Y}</p>"
         f"<p><small>Versão do código: <code>{versao}</code>"
         "<br>Repositório: Sistema_comunicacao_projeto_radio_digital</small></p></div>"
