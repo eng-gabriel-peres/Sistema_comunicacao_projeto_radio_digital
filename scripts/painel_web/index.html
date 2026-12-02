@@ -126,6 +126,19 @@
         <p class="mudo pequeno">Alvo do nível: −20 a −12 dBFS. Se aparecer saturação, use 20.</p>
       </div>
     </div>
+    <div class="cartao">
+      <h3>Melhor resultado na sala</h3>
+      <div id="resumo-a" class="resumo-prova mudo">Nenhum ensaio da prova A ainda.</div>
+    </div>
+    <div class="cartao simulacao">
+      <h3>Sem rádio: simular este ensaio <span class="selo-sim">SIMULAÇÃO</span></h3>
+      <p class="mudo">O TX de verdade gera o sinal do perfil escolhido, um canal soma ruído no Eb/N0 pedido (com o offset de frequência medido no ar) e o RX decodifica. Serve para testar o painel e mostrar ao professor o que cada perfil aguenta. Não vale como prova.</p>
+      <div class="campos">
+        <label>Eb/N0 no ar (dB)<input id="sim-ebn0-a" type="number" value="22" step="1"></label>
+        <label>Duração (s)<input id="sim-duracao-a" type="number" value="10" step="5"></label>
+      </div>
+      <button class="botao fantasma" data-simular="a">Simular a prova A</button>
+    </div>
   </section>
 
   <!-- PROVA B -->
@@ -164,6 +177,26 @@
         <div class="campos"><label>Ganho do RTL (dB)<input id="ganho-rx-b" type="number" step="1" value="40"></label></div>
         <button class="botao grande" data-acao="rx" data-prova="b">GRAVAR E DECODIFICAR</button>
       </div>
+    </div>
+    <div class="cartao">
+      <div class="alcance-topo">
+        <div>
+          <h3>Alcance até agora</h3>
+          <p class="mudo">Cada posição gravada hoje. Passou: afaste e grave a próxima.</p>
+        </div>
+        <div class="alcance-maior"><span>Maior distância validada</span><b id="maior-b">-</b></div>
+      </div>
+      <table class="tabela" id="tabela-b"></table>
+      <button class="botao fantasma" data-ir="alcance">Relatório de alcance (distâncias e gráfico)</button>
+    </div>
+    <div class="cartao simulacao">
+      <h3>Sem rádio: simular esta posição <span class="selo-sim">SIMULAÇÃO</span></h3>
+      <p class="mudo">Baixe o Eb/N0 para imitar uma posição mais longe: a prova B passa até cerca de 5 dB. Usa a posição e a distância preenchidas acima.</p>
+      <div class="campos">
+        <label>Eb/N0 no ar (dB)<input id="sim-ebn0-b" type="number" value="10" step="1"></label>
+        <label>Duração (s)<input id="sim-duracao-b" type="number" value="50" step="5"></label>
+      </div>
+      <button class="botao fantasma" data-simular="b">Simular a prova B nesta posição</button>
     </div>
   </section>
 
@@ -274,9 +307,7 @@
           <button class="botao fantasma" id="botao-pluto">Procurar Pluto</button>
         </div>
         <p class="mudo pequeno">O endereço fica guardado. Se ficar vazio, o TX acha sozinho.</p>
-        <div class="campos">
-          <label>Ganho do TX (dB, 0 = máximo)<input id="ganho-tx" type="number" value="0" max="0" min="-89" step="1"></label>
-        </div>
+        <div class="potencia"><span class="faixa-ponto"></span><div><b>Potência do TX: máxima (0 dB)</b><small>Fixa, como o professor pediu: as duas provas são na potência total.</small></div></div>
       </div>
       <div class="cartao">
         <h3>Diagnóstico</h3>

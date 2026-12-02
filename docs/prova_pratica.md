@@ -10,7 +10,7 @@ Dois cliques em **`painel.bat`**, na pasta do repositório. Abre uma janela pret
 No canto de baixo do menu, marque **"Este PC é o": TX · Pluto** (Gabriel) ou **RX · RTL** (Heitor). Cada página passa a mostrar só os botões daquele lado.
 
 **Antes de começar (os dois):** página **Configuração**.
-- **Gabriel:** **Escolher…** o arquivo do professor (aparece quantos pacotes ele dá) e **Procurar Pluto** (acha o endereço e guarda). O ganho do TX fica em 0 (o máximo).
+- **Gabriel:** **Escolher…** o arquivo do professor (aparece quantos pacotes ele dá) e **Procurar Pluto** (acha o endereço e guarda). A potência do TX é sempre a **máxima**, como o professor pediu; não há o que ajustar.
 - **Heitor:** **Rodar diagnóstico** confere se o RTL está ligado.
 
 **Prova A (sala):** página **Prova A · velocidade**.
@@ -30,7 +30,8 @@ No canto de baixo do menu, marque **"Este PC é o": TX · Pluto** (Gabriel) ou *
 3. **Ensaio:**
    - Gabriel clica **TRANSMITIR** e avisa o PRONTO por telefone ou mensagem.
    - Heitor clica **GRAVAR E DECODIFICAR**.
-4. **No fim:** página **Relatório de alcance**. Digite a distância de cada posição e clique **Gerar relatório de alcance**.
+4. **Alcance até agora:** a tabela da própria página mostra cada posição gravada (passou ou não, goodput, PER, Eb/N0) e, em destaque, a **maior distância validada**. Depois de cada gravação a posição avança sozinha (P1, P2, P3...): se passou, afastem e gravem a próxima, até uma falhar.
+5. **No fim:** página **Relatório de alcance**. Digite a distância de cada posição e clique **Gerar relatório de alcance**.
 
 **Resultados (o que mostrar ao professor):**
 - **PASSA** ou **NÃO PASSA**;
@@ -46,6 +47,7 @@ No canto de baixo do menu, marque **"Este PC é o": TX · Pluto** (Gabriel) ou *
 - **Calibração:** tom no TX, calibrar no RX e **Aplicar no rtl.toml**.
 - **Registro:** a saída completa dos scripts, se algo der errado.
 - **Parar**, no topo: interrompe o que estiver rodando.
+- **Sem rádio (simulação):** nas páginas das provas, o cartão tracejado "Sem rádio: simular" roda o ensaio inteiro num PC só. O TX gera o sinal de verdade, um canal soma ruído no Eb/N0 escolhido e o RX decodifica. Serve para treinar o painel e mostrar ao professor o que cada perfil aguenta (a prova B passa até cerca de 5 dB). Os arquivos ficam com o nome "simulado_" e **não valem como prova**.
 
 Se o painel der problema, o jeito manual abaixo continua valendo.
 
