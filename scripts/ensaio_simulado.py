@@ -14,7 +14,6 @@ ficam na pasta da prova com o prefixo "simulado_", e o resultado sai pelo prova_
 from __future__ import annotations
 
 import argparse
-import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -22,7 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from sdrlink import canal, config, painel
-from sdrlink.registro import carimbo_de_tempo
+from sdrlink.registro import carimbo_de_tempo, rodar_script
 
 RAIZ = Path(__file__).resolve().parents[1]
 OFFSET_HZ = 1400.0  # offset residual medido no ar em 04/11 (achado A18)
@@ -52,15 +51,8 @@ def _argumentos() -> argparse.Namespace:
 
 
 def _rodar(script: str, *argumentos: str) -> str:
-    """Roda um script do projeto, repassa a saída e devolve o texto dela."""
-    r = subprocess.run(  # noqa: S603 (só os scripts do projeto)
-        [sys.executable, str(RAIZ / "scripts" / script), *argumentos],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
-    )  # fmt: skip
-    print(r.stdout.strip(), flush=True)
-    if r.returncode != 0:
-        raise SystemExit(f"{script} falhou:\n{r.stderr.strip()[-2000:]}")
-    return r.stdout
+    """Roda um script do projeto, repassa a saída na hora e devolve o texto dela."""
+    return rodar_script(script, *argumentos)
 
 
 def canal_do_ensaio(limpo: np.ndarray, perfil: config.Perfil, ebn0_db: float) -> np.ndarray:

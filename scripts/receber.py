@@ -24,6 +24,7 @@ import dataclasses
 import json
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -129,6 +130,19 @@ def _mostrar_medidas(medidas: dict[str, object]) -> None:
         )
 
 
+def _avisar_avanco(taxa_sps: float) -> Callable[[int, int, int], None]:
+    """Imprime o avanço a cada bloco decodificado (o painel lê e mostra ao vivo)."""
+
+    def avancou(lidas: int, total: int, certos: int) -> None:
+        print(
+            f"Decodificado {lidas / taxa_sps:.1f} de {total / taxa_sps:.1f} s: "
+            f"{certos} pacotes certos",
+            flush=True,
+        )
+
+    return avancou
+
+
 def main() -> int:
     """Lê a captura, recebe e grava a saída e o registro."""
     args, perfil = _argumentos()
@@ -144,7 +158,7 @@ def main() -> int:
     )
     amostras = np.load(args.captura, mmap_mode="r")  # 60 s a 2,048 MS/s = 1 GB: lê por blocos
     inicio = time.time()
-    deteccoes = receptor.receber(amostras, config)
+    deteccoes = receptor.receber(amostras, config, ao_avancar=_avisar_avanco(perfil.taxa_sps))
     tempo = time.time() - inicio
     periodo = transmissor.amostras_por_quadro(
         modem, fec=perfil.fec, emendar_caudas=perfil.emendar_caudas

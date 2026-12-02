@@ -133,6 +133,18 @@
         <div class="so-rx"><button class="botao grande" data-acao="rx" data-prova="a">GRAVAR E DECODIFICAR</button></div>
       </div>
     </div>
+    <div class="cartao no-ar-agora so-tx">
+      <div class="log-topo"><h3>No ar agora</h3><span class="pilula noar-estado">aguardando</span></div>
+      <div class="cartoes noar-numeros"></div>
+      <div class="barra-arquivo" title="posição no arquivo"><div></div></div>
+      <div class="noar-trechos"><p class="mudo">Quando o TX transmitir, aqui aparece o pedaço do arquivo que está saindo, pacote a pacote.</p></div>
+    </div>
+    <div class="cartao recebendo so-rx">
+      <div class="log-topo"><h3>Recebendo agora</h3><span class="pilula rx-estado">aguardando</span></div>
+      <div class="cartoes rx-numeros"></div>
+      <div class="barra-arquivo" title="quanto da gravação já foi decodificado"><div></div></div>
+      <div class="grafico baixo rx-grafico"><p class="mudo">O RTL grava a janela inteira e depois decodifica de 2 em 2 s: os pacotes e a velocidade aparecem aqui, subindo, enquanto ele decodifica.</p></div>
+    </div>
     <div class="cartao log-vivo">
       <div class="log-topo"><h3>O que está acontecendo</h3><a class="mudo pequeno link" data-ir="registro">log completo</a></div>
       <div class="problemas"></div>
@@ -202,6 +214,18 @@
         <button class="botao grande" data-acao="rx" data-prova="b">GRAVAR E DECODIFICAR</button>
       </div>
     </div>
+    <div class="cartao no-ar-agora so-tx">
+      <div class="log-topo"><h3>No ar agora</h3><span class="pilula noar-estado">aguardando</span></div>
+      <div class="cartoes noar-numeros"></div>
+      <div class="barra-arquivo" title="posição no arquivo"><div></div></div>
+      <div class="noar-trechos"><p class="mudo">Quando o TX transmitir, aqui aparece o pedaço do arquivo que está saindo, pacote a pacote.</p></div>
+    </div>
+    <div class="cartao recebendo so-rx">
+      <div class="log-topo"><h3>Recebendo agora</h3><span class="pilula rx-estado">aguardando</span></div>
+      <div class="cartoes rx-numeros"></div>
+      <div class="barra-arquivo" title="quanto da gravação já foi decodificado"><div></div></div>
+      <div class="grafico baixo rx-grafico"><p class="mudo">O RTL grava a janela inteira e depois decodifica de 2 em 2 s: os pacotes e a velocidade aparecem aqui, subindo, enquanto ele decodifica.</p></div>
+    </div>
     <div class="cartao log-vivo">
       <div class="log-topo"><h3>O que está acontecendo</h3><a class="mudo pequeno link" data-ir="registro">log completo</a></div>
       <div class="problemas"></div>
@@ -212,8 +236,9 @@
         <div>
           <h3>Alcance até agora</h3>
           <p class="mudo">Cada posição gravada hoje. Passou: afaste e grave a próxima.</p>
+          <p class="mudo pequeno"><b>Distância sem trena:</b> informe a distância de uma posição só (a primeira, medida com trena, passos ou Google Maps). As outras ganham a distância estimada pelo sinal (≈), com a faixa provável.</p>
         </div>
-        <div class="alcance-maior"><span>Maior distância validada</span><b id="maior-b">-</b></div>
+        <div class="alcance-maior"><span>Maior distância validada</span><b id="maior-b">-</b><small id="maior-b-nota"></small></div>
       </div>
       <table class="tabela" id="tabela-b"></table>
       <button class="botao fantasma" data-ir="alcance">Relatório de alcance (distâncias e gráfico)</button>
@@ -295,7 +320,7 @@
         <button class="botao fantasma" id="botao-posicoes">Atualizar</button>
       </div>
       <table class="tabela" id="tabela-posicoes"></table>
-      <button class="botao grande" id="botao-alcance">Gerar relatório de alcance</button>
+      <div class="acoes"><button class="botao grande" id="botao-alcance">Gerar relatório de alcance</button><button class="botao fantasma" id="botao-estimadas">Preencher com as estimadas</button></div>
     </div>
     <div class="cartao">
       <div id="alcance-maior" class="numero-grande"></div>

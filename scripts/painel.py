@@ -43,6 +43,7 @@ PREFERENCIAS = Path.home() / ".sdrlink_painel.json"
 PORTA_PADRAO = 8765
 MAX_LINHAS = 4000
 MAX_PROBLEMAS = 20
+MAX_AVANCOS = 500
 ESPERA_RTL_S = 1.5  # o espectro ao vivo termina a captura e solta o RTL
 QUADROS_AO_VIVO_MAX = 1_000_000  # o laço do espectro ao vivo sempre termina
 TOM_PADRAO_HZ = 919.75e6
@@ -78,6 +79,8 @@ class Tarefa:
     def __init__(self, tipo: str, script: str, argumentos: list[str], duracao_s: float) -> None:
         """Começa o script já (a saída é lida numa thread)."""
         self.tipo, self.script, self.duracao_s = tipo, script, duracao_s
+        self.perfil = _valor_de(argumentos, "--perfil")
+        self.arquivo = Path(argumentos[0]) if tipo == "tx" and argumentos else None
         self.linhas: list[str] = [f"$ {script} {' '.join(argumentos)}"]
         self.etapa = "iniciando"
         self.inicio = time.time()
@@ -86,6 +89,7 @@ class Tarefa:
         self.correcao_ppm: int | None = None
         self.codigo: int | None = None
         self.problemas: list[dict[str, Any]] = []
+        self.avanco: list[tuple[float, float, int]] = []
         ambiente = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1",
                     "PYTHONPATH": str(RAIZ)}  # fmt: skip
         self.processo = subprocess.Popen(  # noqa: S603 (só os scripts do projeto)
@@ -132,6 +136,9 @@ class Tarefa:
             self.relatorio = painel.caminho_do_relatorio(linha)
         if etapa is not None and etapa != "relatorio":
             self.etapa = etapa
+        avanco = painel.avanco_da_linha(linha)
+        if avanco is not None:
+            self.avanco = [*self.avanco, avanco][-MAX_AVANCOS:]
         correcao = painel.correcao_da_linha(linha)
         if correcao is not None:
             self.correcao_ppm = correcao
@@ -150,11 +157,12 @@ class Tarefa:
         falta = None if self.fim_previsto is None else max(0.0, self.fim_previsto - time.time())
         return {
             "id": self.inicio, "tipo": self.tipo, "script": self.script, "etapa": self.etapa,
+            "perfil": self.perfil, "arquivo": None if self.arquivo is None else self.arquivo.name,
             "rodando": self.rodando, "codigo": self.codigo, "falta_s": falta,
             "duracao_s": self.duracao_s, "decorrido_s": time.time() - self.inicio,
             "linhas": self.linhas[desde:], "total_linhas": len(self.linhas),
             "tons": [diagnostico.tom_da_linha(linha) for linha in self.linhas[desde:]],
-            "problemas": self.problemas,
+            "problemas": self.problemas, "avanco": self.avanco,
             "relatorio": None if self.relatorio is None else painel.relativo(self.relatorio, RAIZ),
             "correcao_ppm": self.correcao_ppm,
         }  # fmt: skip
@@ -268,6 +276,23 @@ def abrir_pasta(pasta: Path) -> None:
         abridor = shutil.which("xdg-open") or shutil.which("open")
         if abridor:
             subprocess.Popen([abridor, str(pasta)])  # noqa: S603
+
+
+def _valor_de(argumentos: list[str], opcao: str) -> str | None:
+    """O valor de uma opção na lista de argumentos ("--perfil", "prova-a" dá "prova-a")."""
+    if opcao in argumentos[:-1]:
+        return argumentos[argumentos.index(opcao) + 1]
+    return None
+
+
+def rota_trecho(_: Manipulador, q: dict[str, Any]) -> dict[str, Any]:
+    """O trecho do arquivo no ar: o do TX rodando ou, sem TX, o arquivo escolhido."""
+    tarefa = ESTADO.tarefa
+    arquivo = tarefa.arquivo if tarefa is not None and tarefa.arquivo is not None else None
+    arquivo = arquivo or arquivo_escolhido()
+    if arquivo is None:
+        raise ValueError(SEM_ARQUIVO)
+    return painel.trecho_no_ar(arquivo, int(q.get("enviados", 0) or 0))
 
 
 SEM_ARQUIVO = "coloque o arquivo do professor na página Arquivo do professor"
@@ -483,6 +508,7 @@ def rota_resultado(_: Manipulador, q: dict[str, Any]) -> dict[str, Any]:
         saida["espectro"] = {"f_khz": f, "db": db}
     saida["relatorio"] = painel.relativo(relatorio, RAIZ)
     saida["diagnostico"] = painel.diagnostico_do_ensaio(relatorio, RAIZ / "dados" / "prova", RAIZ)
+    saida["distancia_estimada"] = painel.distancia_do_ensaio(relatorio)
     saida["conferencia"] = None
     if resultado.saida is not None:
         conferencia = painel.conferir_recebido(resultado.saida, PASTA_DO_PROFESSOR)
@@ -546,7 +572,7 @@ ROTAS_GET: dict[str, Rota] = {
     "/api/estado": rota_estado, "/api/quadro_ao_vivo": rota_quadro_ao_vivo,
     "/api/ensaios": rota_ensaios, "/api/resultado": rota_resultado,
     "/api/posicoes": rota_posicoes, "/api/imagens": rota_imagens,
-    "/api/arquivos": rota_arquivos,
+    "/api/arquivos": rota_arquivos, "/api/trecho": rota_trecho,
 }  # fmt: skip
 ROTAS_POST: dict[str, Rota] = {
     "/api/preferencias": rota_preferencias, "/api/plutos": rota_plutos,

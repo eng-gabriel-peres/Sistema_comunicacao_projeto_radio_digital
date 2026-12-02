@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, field
+import re
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from sdrlink import config, diagnostico, metricas, prova
+from sdrlink import config, diagnostico, distancia, metricas, prova
 from sdrlink.transmissor import TAMANHO_PAYLOAD
 
 PERFIS_DA_PROVA = {
@@ -145,6 +146,15 @@ def etapa_do_rx(linha: str) -> str | None:
         if texto.startswith(inicio):
             return etapa
     return None
+
+
+_AVANCO = re.compile(r"^Decodificado ([\d.]+) de ([\d.]+) s: (\d+) pacotes certos")
+
+
+def avanco_da_linha(linha: str) -> tuple[float, float, int] | None:
+    """O avanço da decodificação numa linha do receber.py: segundos lidos, total e pacotes."""
+    m = _AVANCO.match(linha.strip())
+    return None if m is None else (float(m.group(1)), float(m.group(2)), int(m.group(3)))
 
 
 def caminho_do_relatorio(linha: str) -> Path | None:
@@ -474,31 +484,86 @@ def aplicar_correcao_ppm(arquivo: Path, ppm: int, nota: str) -> None:
     arquivo.write_text("\n".join(linhas) + "\n", encoding="utf-8", newline="\n")
 
 
+def _c_n0_do_resumo(r: dict[str, Any]) -> float | None:
+    """C/N0 em dB-Hz do resumo (Eb/N0 + 10 log10 da taxa de bits do perfil)."""
+    ebn0 = r.get("ebn0_db")
+    try:
+        taxa = config.perfil(str(r.get("perfil"))).taxa_bits
+    except (KeyError, ValueError):
+        return None
+    return None if ebn0 is None else float(ebn0) + 10 * float(np.log10(taxa))
+
+
+def _resumos_da_pasta(pasta: Path) -> list[tuple[Path, dict[str, Any]]]:
+    """Os resumos da pasta, do mais antigo para o mais novo."""
+    arquivos = sorted(pasta.glob("*_resumo.json"), key=lambda c: c.stat().st_mtime)
+    return [(c, _ler_json(c)) for c in arquivos[: prova.MAX_POSICOES]]
+
+
+def _estimativa(
+    nome: str, c_n0: float | None, resumos: list[tuple[Path, dict[str, Any]]]
+) -> dict[str, Any] | None:
+    """A distância estimada de um ensaio pela referência da mesma pasta.
+
+    Só do mesmo tipo: ensaio de verdade com ensaio de verdade, simulação com simulação.
+    """
+    simulado = nome.startswith("simulado")
+    candidatos = [
+        (c.name.removesuffix("_resumo.json"), _f(r.get("distancia_m")), _c_n0_do_resumo(r))
+        for c, r in resumos
+        if c.name.startswith("simulado") == simulado
+    ]
+    ref = distancia.escolher_referencia(candidatos, excluir=nome)
+    e = distancia.estimar(c_n0, ref)
+    return None if e is None else asdict(e)
+
+
+def _f(valor: Any) -> float | None:
+    return None if valor is None else float(valor)
+
+
 def posicoes_detalhadas(pasta: Path, raiz: Path) -> dict[str, Any]:
     """As posições da prova B da pasta, com os números de cada uma e a maior distância validada.
 
     É o que a página da prova B mostra enquanto a equipe se afasta: cada posição gravada,
-    se passou, e até onde o enlace já foi validado.
+    se passou, e até onde o enlace já foi validado. Sem distância informada, a posição ganha
+    a distância estimada pelo sinal (sdrlink/distancia.py), se houver uma referência.
     """
-    linhas = []
-    for arquivo in sorted(pasta.glob("*_resumo.json"), key=lambda c: c.stat().st_mtime)[
-        : prova.MAX_POSICOES
-    ]:
-        r = _ler_json(arquivo)
+    resumos = _resumos_da_pasta(pasta)
+    linhas: list[dict[str, Any]] = []
+    for arquivo, r in resumos:
         if r.get("prova") != "b":
             continue
         passou, _, _ = _veredito(r, None)
-        distancia = r.get("distancia_m")
-        relatorio = arquivo.with_name(arquivo.name.removesuffix("_resumo.json") + "_relatorio.md")
+        base = arquivo.name.removesuffix("_resumo.json")
+        c_n0 = _c_n0_do_resumo(r)
+        distancia_m = _f(r.get("distancia_m"))
         linhas.append({
-            "nome": str(r.get("posicao") or arquivo.name.removesuffix("_resumo.json")),
-            "passou": passou, "distancia_m": None if distancia is None else float(distancia),
+            "nome": str(r.get("posicao") or base),
+            "passou": passou, "distancia_m": distancia_m,
             "goodput_kbps": round(float(r.get("goodput_bps") or 0.0) / 1e3, 2),
             "per": r.get("per"), "pacotes": r.get("pacotes_unicos"), "ebn0_db": r.get("ebn0_db"),
-            "relatorio": relativo(relatorio, raiz),
+            "c_n0": None if c_n0 is None else round(c_n0, 1),
+            "estimada": None if distancia_m is not None else _estimativa(base, c_n0, resumos),
+            "relatorio": relativo(arquivo.with_name(base + "_relatorio.md"), raiz),
         })  # fmt: skip
     validadas = [p["distancia_m"] for p in linhas if p["passou"] and p["distancia_m"] is not None]
-    return {"posicoes": linhas, "maior_distancia_m": max(validadas, default=None)}
+    estimadas = [p["estimada"]["metros"] for p in linhas if p["passou"] and p["estimada"]]
+    return {
+        "posicoes": linhas,
+        "maior_distancia_m": max(validadas, default=None),
+        "maior_estimada_m": max(estimadas, default=None),
+    }
+
+
+def distancia_do_ensaio(relatorio: Path) -> dict[str, Any] | None:
+    """A distância estimada de um ensaio (None se ele já tem distância ou não há referência)."""
+    base = relatorio.name.removesuffix("_relatorio.md")
+    resumos = _resumos_da_pasta(relatorio.parent)
+    este = next((r for c, r in resumos if c.name == base + "_resumo.json"), None)
+    if este is None or este.get("distancia_m") is not None:
+        return None
+    return _estimativa(base, _c_n0_do_resumo(este), resumos)
 
 
 def proxima_posicao(nomes: list[str]) -> str:
@@ -730,3 +795,59 @@ def diagnostico_do_ensaio(relatorio: Path, pasta_provas: Path, raiz: Path) -> di
     )
     saida["comparado_com"] = None if anterior is None else anterior[0]
     return saida
+
+
+# ---------------------------------------------------------------------------
+# No ar agora (bloco 41): o trecho do arquivo que o TX está transmitindo
+# ---------------------------------------------------------------------------
+
+TRECHOS_ANTES = 2
+TRECHOS_DEPOIS = 3
+BYTES_PARA_O_TIPO = 4096
+_PAYLOADS: dict[tuple[str, float], list[bytes]] = {}
+
+
+def _payloads(caminho: Path) -> list[bytes]:
+    """Os payloads do arquivo, lidos uma vez por versão (a página pede várias vezes por segundo)."""
+    chave = (str(caminho), caminho.stat().st_mtime)
+    if chave not in _PAYLOADS:
+        _PAYLOADS.clear()
+        _PAYLOADS[chave] = prova.ler_arquivo(caminho)[0]
+    return _PAYLOADS[chave]
+
+
+def trecho_no_ar(caminho: Path, enviados: int) -> dict[str, Any]:
+    """Os pacotes em volta do que está no ar, depois de `enviados` pacotes.
+
+    O TX numera do 0 e repete o arquivo em ciclo: o pacote `enviados` leva o pedaço
+    `enviados mod N`, na volta `enviados // N + 1`. Para um texto, cada pedaço vem como
+    texto (um caractere cortado na emenda de dois pedaços vira "?"); para o resto, em
+    hexadecimal.
+
+    Raises:
+        FileNotFoundError: o arquivo não existe.
+        ValueError: arquivo vazio ou `enviados` negativo.
+    """
+    if enviados < 0:
+        raise ValueError(f"pacotes enviados negativos: {enviados}")
+    payloads = _payloads(caminho)
+    n = len(payloads)
+    atual = enviados % n
+    with caminho.open("rb") as arquivo:
+        comeco = arquivo.read(BYTES_PARA_O_TIPO)
+    # o corte pode cair no meio de um caractere de até 4 bytes: tenta sem as pontas
+    e_texto = any(
+        tipo_do_conteudo(caminho.name, comeco[: len(comeco) - k]) == "texto" for k in range(4)
+    )
+    trechos = []
+    for indice in range(atual - TRECHOS_ANTES, atual + TRECHOS_DEPOIS + 1):
+        if 0 <= indice < n:
+            p = payloads[indice]
+            trechos.append({
+                "indice": indice,
+                "texto": p.rstrip(b"\0").decode("utf-8", errors="replace") if e_texto else None,
+                "hexa": [p[k : k + BYTES_POR_LINHA].hex(" ")
+                         for k in range(0, len(p), BYTES_POR_LINHA)],
+            })  # fmt: skip
+    return {"pacotes": n, "atual": atual, "volta": enviados // n + 1, "texto": e_texto,
+            "trechos": trechos}  # fmt: skip
