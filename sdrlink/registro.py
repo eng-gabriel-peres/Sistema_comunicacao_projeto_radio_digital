@@ -7,7 +7,9 @@ do código identificada em cada resultado).
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -84,3 +86,35 @@ def salvar_json(caminho: Path, dados: dict[str, object]) -> Path:
     texto = json.dumps(dados, indent=2, ensure_ascii=False) + "\n"
     caminho.write_text(texto, encoding="utf-8", newline="\n")  # LF, padrão do repositório
     return caminho
+
+
+MAX_LINHAS_DO_ERRO = 30
+
+
+def rodar_script(script: str, *argumentos: str) -> str:
+    """Roda um script do projeto repassando a saída linha a linha; devolve o texto dela.
+
+    Antes a saída do filho só aparecia quando ele terminava: o painel ficava minutos em
+    "Decodificando" sem nenhuma notícia (02/12). Agora cada linha sai na hora, inclusive
+    os avisos (a saída de erro vem junto).
+
+    Raises:
+        SystemExit: o script terminou com erro (com as últimas linhas da saída).
+    """
+    comando = [sys.executable, str(RAIZ / "scripts" / script), *argumentos]
+    # o filho escreve em UTF-8 mesmo num PowerShell comum (bancada de 25/11)
+    ambiente = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+    linhas: list[str] = []
+    with subprocess.Popen(  # noqa: S603 (só os scripts do projeto)
+        comando, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        encoding="utf-8", errors="replace", env=ambiente,
+    ) as processo:  # fmt: skip
+        if processo.stdout is not None:
+            for linha in processo.stdout:
+                linhas.append(linha.rstrip("\n"))
+                sys.stdout.write(linhas[-1] + "\n")  # repassa ao pai na hora
+                sys.stdout.flush()
+        codigo = processo.wait()
+    if codigo != 0:
+        raise SystemExit(f"{script} falhou:\n" + "\n".join(linhas[-MAX_LINHAS_DO_ERRO:]))
+    return "\n".join(linhas)

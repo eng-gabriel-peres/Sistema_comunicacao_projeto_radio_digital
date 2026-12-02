@@ -23,8 +23,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -35,7 +33,7 @@ import numpy as np
 from scipy import signal
 
 from sdrlink import config, metricas, prova
-from sdrlink.registro import salvar_json, versao_do_codigo
+from sdrlink.registro import rodar_script, salvar_json, versao_do_codigo
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -95,19 +93,8 @@ def _veredito(args: argparse.Namespace, resumo: dict[str, Any], perfil: str) -> 
     print(f"Prova B: {veredito} (500 pacotes, 10 kbit/s, PER de até 1%)")
 
 
-def _rodar(script: str, *argumentos: str) -> subprocess.CompletedProcess[str]:
-    comando = [sys.executable, str(RAIZ / "scripts" / script), *argumentos]
-    # o filho escreve em UTF-8 mesmo num PowerShell comum (sem isso, em cp1252, a leitura
-    # caía no "Saída" do receber.py; bancada de 25/11)
-    ambiente = {**os.environ, "PYTHONIOENCODING": "utf-8"}
-    r = subprocess.run(  # noqa: S603 (só os scripts do projeto)
-        comando, capture_output=True, text=True, encoding="utf-8", errors="replace",
-        check=False, env=ambiente,
-    )  # fmt: skip
-    print(r.stdout.strip())
-    if r.returncode != 0:
-        raise SystemExit(f"{script} falhou:\n{r.stderr.strip()[-2000:]}")
-    return r
+def _rodar(script: str, *argumentos: str) -> str:
+    return rodar_script(script, *argumentos)
 
 
 def _gravar(args: argparse.Namespace, perfil: str, pasta: Path, nome: str) -> Path:

@@ -37,7 +37,8 @@ Na página **Início**, clique em **TX · transmissão** (Gabriel) ou **RX · re
    - Gabriel clica **TRANSMITIR** e avisa o PRONTO por telefone ou mensagem.
    - Heitor clica **GRAVAR E DECODIFICAR**.
 4. **Alcance até agora:** a tabela da própria página mostra cada posição gravada (passou ou não, goodput, PER, Eb/N0) e, em destaque, a **maior distância validada**. Depois de cada gravação a posição avança sozinha (P1, P2, P3...): se passou, afastem e gravem a próxima, até uma falhar.
-5. **No fim:** página **Relatório de alcance**. Digite a distância de cada posição e clique **Gerar relatório de alcance**.
+5. **Distância sem trena:** informe a distância de **uma** posição só (a primeira, medida com trena, por passos ou pelo "Medir distância" do Google Maps). As outras ganham a **distância estimada pelo sinal** (≈ 85 m, com a faixa provável ao passar o mouse): a cada 6 dB de sinal a menos, a distância dobra. A medida sempre vale mais que a estimada; a estimada serve para saber até onde o enlace foi quando ninguém mediu.
+6. **No fim:** página **Relatório de alcance**. Digite a distância de cada posição (ou clique **Preencher com as estimadas**) e clique **Gerar relatório de alcance**.
 
 **Resultados (o que mostrar ao professor):**
 - **PASSA** ou **NÃO PASSA**;
@@ -48,6 +49,10 @@ Na página **Início**, clique em **TX · transmissão** (Gabriel) ou **RX · re
 - os **pacotes recebidos na ordem da sequência** (hexdump, tamanho e SHA-256);
 - a figura do relatório;
 - a lista de todos os ensaios, à esquerda.
+
+**No ar agora (TX):** nas páginas das provas, enquanto o Gabriel transmite, o cartão mostra o pedaço do arquivo que está saindo (o texto, com o pacote atual destacado, ou os bytes em hexadecimal se o arquivo for criptografado), o pacote no ar, a volta do arquivo, os pacotes e bytes enviados e a taxa. As contas vêm do relógio do TX: a taxa no ar é fixa.
+
+**Recebendo agora (RX):** o RTL grava a janela inteira e depois decodifica de 2 em 2 segundos. Enquanto decodifica, o cartão mostra os pacotes certos, o goodput até agora, quanto da gravação já foi lido e um gráfico da velocidade em cada trecho, que vai se formando na hora (um buraco no gráfico é o sinal que caiu naquele momento).
 
 **O que está acontecendo:** nas páginas das provas, o cartão com as últimas linhas do log, ao vivo e coloridas (verde é passo bom, laranja é aviso, vermelho é erro). Quando aparece um erro conhecido, o painel explica com o que fazer: "Pluto não encontrado: confira o cabo USB...", "RTL-SDR não abriu: feche o SDR#...". A faixa do topo mostra a mesma explicação. Sem Pluto, o TX avisa antes de dizer PRONTO, então o RX nunca grava à toa.
 

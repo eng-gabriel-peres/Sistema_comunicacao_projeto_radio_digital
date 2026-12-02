@@ -230,6 +230,30 @@ def verificar_janela(m: Medidas) -> Item:
     )
 
 
+def verificar_criterio(m: Medidas) -> Item:
+    """O critério da própria prova: 500 pacotes na B, banda a 99% de até 1 MHz na A.
+
+    Em 02/12 uma posição simulada com 20 s recebeu 232 pacotes sem perder nenhum: tudo
+    verde, e o diagnóstico dizia "nenhuma causa clara". A causa era a janela curta.
+    """
+    if m.prova == "b" and not m.teste and m.pacotes < prova.PACOTES_MIN_B:
+        mandou = m.transmitidos
+        if mandou is not None and mandou < prova.PACOTES_MIN_B:
+            acao = (f"O TX mandou só {mandou} pacotes: transmita a janela inteira de 60 s "
+                    "(694 pacotes), sem parar o TX no meio.")  # fmt: skip
+        else:
+            acao = "Os pacotes se perderam no caminho: veja a força do sinal e o ritmo abaixo."
+        pede = f"a prova B pede pelo menos {prova.PACOTES_MIN_B}"
+        return Item(ERRO, "Menos de 500 pacotes", f"Chegaram {m.pacotes} pacotes; {pede}.", acao)
+    limites = m.banda_limites_khz
+    largura = limites[-1] - limites[0] if limites else 0.0
+    if m.prova == "a" and m.banda_confiavel and largura > prova.BANDA_MAX_KHZ:
+        return Item(ERRO, "Banda acima de 1 MHz",
+                    f"A banda a 99% medida foi de {largura:.0f} kHz; a prova A pede até 1 MHz.",
+                    "Use um perfil da prova A (todos cabem em 0,75 MHz) nos dois PCs.")  # fmt: skip
+    return Item(OK, "Critério da prova", "Pacotes e banda dentro do que a prova pede.")
+
+
 def verificar_ganho(m: Medidas) -> Item:
     """Saturação ou nível alto demais no RTL."""
     if m.saturadas is None or m.nivel_dbfs is None:
@@ -429,7 +453,8 @@ def comparar(m: Medidas, anterior: Medidas) -> Item:
     return Item(estado, titulo, frase[0].upper() + frase[1:] + ".")
 
 
-VERIFICACOES = (verificar_sinal, verificar_lugar, verificar_janela, verificar_ganho,
+VERIFICACOES = (verificar_sinal, verificar_lugar, verificar_janela, verificar_criterio,
+                verificar_ganho,
                 verificar_calibracao, verificar_offset, verificar_forca, verificar_tempo,
                 verificar_quadros)  # fmt: skip
 

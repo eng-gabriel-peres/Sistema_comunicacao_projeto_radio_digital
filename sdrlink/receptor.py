@@ -594,11 +594,15 @@ def receber(
     config: ConfigReceptor,
     tamanho_bloco: int = BLOCO_PADRAO,
     interpretador: Interpretador = quadro.interpretar,
+    ao_avancar: Callable[[int, int, int], None] | None = None,
 ) -> list[Deteccao]:
     """Processa a captura inteira em blocos com sobreposição de um quadro máximo.
 
     Cada bloco só fica com os quadros que começam antes do início do próximo
     bloco; os que começam depois são lidos inteiros no bloco seguinte.
+
+    `ao_avancar(amostras_lidas, amostras_total, quadros_certos)` é chamada depois de
+    cada bloco: o painel mostra os pacotes e a velocidade subindo enquanto decodifica.
 
     Raises:
         ValueError: bloco menor que duas vezes o quadro máximo.
@@ -618,6 +622,9 @@ def receber(
         bloco = np.asarray(x[origem : origem + tamanho_bloco], dtype=np.complex128)
         lidas = receber_bloco(bloco, config, origem, interpretador)
         deteccoes.extend(d for d in lidas if ultimo or d.inicio < origem + passo)
+        if ao_avancar is not None:
+            certos = sum(1 for d in deteccoes if d.situacao == "ok")
+            ao_avancar(min(origem + passo, len(x)), len(x), certos)
     return _sem_repeticao(deteccoes, DISTANCIA_MIN_SIMBOLOS * config.modem.sps)
 
 

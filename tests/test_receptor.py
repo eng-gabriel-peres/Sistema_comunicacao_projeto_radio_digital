@@ -65,8 +65,15 @@ def test_todos_os_quadros_com_offset_atraso_e_emendas(config: ConfigModem) -> No
     rng = np.random.default_rng(1)
     x, pacotes, inicios = _captura(config, 8, rng)
     rx = ConfigReceptor(config, FS, deslocamento_hz=DESLOCAMENTO)
-    deteccoes = receptor.receber(x, rx, tamanho_bloco=_bloco_pequeno(rx))
+    avancos: list[tuple[int, int, int]] = []
+    deteccoes = receptor.receber(
+        x, rx, tamanho_bloco=_bloco_pequeno(rx), ao_avancar=lambda *a: avancos.append(a)
+    )
     assert receptor.pacotes_aceitos(deteccoes) == pacotes  # todos, em ordem, sem duplicata
+    # o painel vê o avanço bloco a bloco: amostras lidas crescendo até o fim, pacotes também
+    assert len(avancos) > 1 and avancos[-1][:2] == (len(x), len(x))
+    assert [a[0] for a in avancos] == sorted(a[0] for a in avancos)
+    assert avancos[-1][2] >= len(pacotes) and avancos[0][2] <= avancos[-1][2]
     certas = [d for d in deteccoes if d.situacao == "ok"]
     for d, i in zip(certas, inicios, strict=True):
         assert abs(d.inicio - i) < 0.05 * config.sps  # instante: menos de 5% do bit (Etapa 4)

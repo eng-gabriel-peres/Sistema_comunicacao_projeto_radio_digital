@@ -186,7 +186,7 @@ def test_servidor_reprocessa_e_mostra_o_resultado(servidor: Any) -> None:
         assert d["itens"][0] == {"estado": "ok", "titulo": "Sinal do TX recebido",
                                  "detalhe": "40 pacotes com CRC certo.", "acao": ""}  # fmt: skip
         # o ensaio do teste fica em dados/prova: compara com o último real que passou, se houver
-        assert len(d["itens"]) == 9 + (d["comparado_com"] is not None)
+        assert len(d["itens"]) == 10 + (d["comparado_com"] is not None)
         c = r["conferencia"]
         assert c["original"] == "prof.enc" and c["pedacos"] == 40 and c["identico"]
         assert c["percentual"] == 100 and c["sha256"] == c["sha256_original"]
@@ -396,6 +396,7 @@ def test_servidor_pasta_do_professor(servidor: Any) -> None:
     modulo, base = servidor
     vazio = json.loads(_get(base, "/api/arquivos")[1])
     assert vazio["arquivos"] == [] and vazio["escolhido"] is None
+    assert _get(base, "/api/trecho?enviados=0")[0] == 400  # sem arquivo, nada no ar
     status, erro = _post(base, "/api/simular", {"prova": "a"})
     assert status == 400 and "arquivo do professor" in erro["erro"]
     status, r = _enviar_arquivo(base, "Prova Final ção.enc", bytes(range(256)) * 2)
@@ -415,6 +416,9 @@ def test_servidor_pasta_do_professor(servidor: Any) -> None:
     Path(enc).unlink()
     assert json.loads(_get(base, "/api/arquivos")[1])["escolhido"]["nome"] == "texto.txt"
     assert modulo.arquivo_escolhido() == modulo.PASTA_DO_PROFESSOR / "texto.txt"
+    trecho = json.loads(_get(base, "/api/trecho?enviados=5")[1])  # 1 pacote: sexta volta
+    assert (trecho["pacotes"], trecho["atual"], trecho["volta"]) == (1, 0, 6)
+    assert trecho["texto"] and trecho["trechos"][0]["texto"] == "Olá"
 
 
 def test_servidor_explica_o_erro_da_tarefa(servidor: Any) -> None:
@@ -423,6 +427,9 @@ def test_servidor_explica_o_erro_da_tarefa(servidor: Any) -> None:
     modulo.ESTADO.iniciar("tx", "prova_tx.py", ["nao_existe.enc", "--prova", "a"], 0.0)
     tarefa = _esperar_fim(base)
     assert tarefa["etapa"] == "erro" and isinstance(tarefa["id"], float)
+    assert tarefa["arquivo"] == "nao_existe.enc" and tarefa["perfil"] is None
+    assert modulo._valor_de(["x.enc", "--perfil", "prova-b", "--teste"], "--perfil") == "prova-b"
+    assert modulo._valor_de(["x.enc", "--perfil"], "--perfil") is None
     problema = tarefa["problemas"][0]
     assert (
         problema["estado"] == "erro" and problema["titulo"] == "Problema com o arquivo do professor"
@@ -457,3 +464,14 @@ def test_diagnostico_compara_com_o_ultimo_real_que_passou(tmp_path: Path) -> Non
     sim = painel.ultimo_que_passou(pasta / "simulado_a_sala_3_relatorio.md", provas, tmp_path)
     assert sim is None  # nenhuma simulação passou antes dela
     assert painel.ultimo_que_passou(pasta / "nao_existe_relatorio.md", provas, tmp_path) is None
+
+
+def test_avanco_da_decodificacao() -> None:
+    assert painel.avanco_da_linha("Decodificado 12.3 de 70.0 s: 14210 pacotes certos") == (
+        12.3, 70.0, 14210,
+    )  # fmt: skip
+    assert painel.avanco_da_linha("  Decodificado 2.0 de 2.0 s: 0 pacotes certos\n") == (
+        2.0, 2.0, 0,
+    )  # fmt: skip
+    assert painel.avanco_da_linha("Decodificando...") is None
+    assert painel.avanco_da_linha("RESULTADO: 694 pacotes") is None

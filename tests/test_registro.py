@@ -63,3 +63,10 @@ def test_versao_ignora_pendencias_so_nas_pastas_pedidas(monkeypatch: pytest.Monk
     com_codigo = " M entregas/a.pdf\n M sdrlink/x.py"
     monkeypatch.setattr(registro, "_git", _git_falso("bloco-04", com_codigo))
     assert registro.versao_do_codigo(ignorar=("entregas/",)) == "bloco-04-sujo"
+
+
+def test_rodar_script_repassa_a_saida_na_hora(capsys: pytest.CaptureFixture[str]) -> None:
+    texto = registro.rodar_script("gerar_payloads.py", "--help")
+    assert "usage" in texto.lower() and texto in capsys.readouterr().out
+    with pytest.raises(SystemExit, match=r"(?s)receber\.py falhou:.*nao-existe"):
+        registro.rodar_script("receber.py", "x.npy", "--perfil", "nao-existe")

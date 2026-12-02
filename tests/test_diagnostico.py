@@ -226,3 +226,20 @@ def test_erros_genericos_marcados() -> None:
         assert e is not None and e["generico"] is True
     pluto = dg.explicar_linha("RuntimeError: não foi possível abrir o Pluto (tentei ip:x): y")
     assert pluto is not None and pluto["generico"] is False
+
+
+def test_criterio_da_prova() -> None:
+    assert dg.verificar_criterio(_bom()).estado == "ok"
+    b = dg.Medidas.do_ensaio("b", _resumo(prova="b", perfil="prova-b"), _rx())
+    curta = replace(b, pacotes=232, transmitidos=232)  # 02/12: simulação de 20 s
+    item = dg.verificar_criterio(curta)
+    assert item.estado == "erro" and "só 232 pacotes" in item.acao
+    perdas = dg.verificar_criterio(replace(b, pacotes=400, transmitidos=694))
+    assert perdas.estado == "erro" and "se perderam" in perdas.acao
+    assert dg.verificar_criterio(replace(b, pacotes=694)).estado == "ok"
+    assert dg.verificar_criterio(replace(b, pacotes=232, teste=True)).estado == "ok"  # teste
+    larga = replace(_bom(), banda_limites_khz=[-100.0, 950.0])
+    assert dg.verificar_criterio(larga).titulo == "Banda acima de 1 MHz"
+    assert dg.verificar_criterio(replace(larga, banda_confiavel=False)).estado == "ok"
+    d = dg.diagnosticar(curta, None, passou=False)
+    assert d["causa"]["titulo"] == "Menos de 500 pacotes"

@@ -181,7 +181,13 @@ function desenharFaixa(t) {
   $("#faixa-barra").style.width = `${Math.max(0, Math.min(1, fracao)) * 100}%`;
   $("#botao-parar").disabled = !(t && t.rodando) && !est.aoVivo;
 }
+// uma consulta por vez: o relógio de 0,7 s e os botões chamavam juntos e o log saía dobrado
 async function atualizarEstado() {
+  if (est.consultando) return;
+  est.consultando = true;
+  try { await consultarEstado(); } finally { est.consultando = false; }
+}
+async function consultarEstado() {
   let e;
   try {
     e = await api(`/api/estado?desde=${est.desde}`);
@@ -203,7 +209,7 @@ async function atualizarEstado() {
     const primeira = est.tarefaId === null && est.desde === 0;
     est.tarefaId = t.id;
     est.log = [];
-    if (!primeira) { est.desde = 0; desenharLog(t); return atualizarEstado(); }
+    if (!primeira) { est.desde = 0; desenharLog(t); return consultarEstado(); }
   }
   if (t) {
     if (t.linhas.length) {
@@ -220,6 +226,8 @@ async function atualizarEstado() {
   est.tarefa = t;
   desenharFaixa(t);
   desenharLog(t);
+  desenharNoAr(t);
+  desenharRecebendo(t);
 }
 function problemasParaMostrar(t) {
   // com uma explicação específica (Pluto, RTL, arquivo), os erros genéricos só atrapalham
@@ -320,7 +328,9 @@ function desenharResultado(r) {
   const c = r.cartoes;
   const principais = ["Goodput", "PER", "Pacotes recebidos"];
   const classe = (k) => (k === "PER" && !r.passou ? "kpi ruim" : principais.includes(k) ? "kpi principal" : "kpi");
-  const kpis = Object.entries(c).map(([k, v]) => `<div class="${classe(k)}"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join("");
+  const de = r.distancia_estimada;
+  const kpis = Object.entries(c).map(([k, v]) => `<div class="${classe(k)}"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join("") +
+    (de ? `<div class="kpi principal" title="régua: ${esc(de.referencia)}"><span>Distância estimada</span><b>≈ ${BR(de.metros, 0)} m</b><small>${BR(de.minimo, 0)} a ${BR(de.maximo, 0)} m, pelo sinal</small></div>` : "");
   const p = r.previa;
   $("#painel-resultado").innerHTML = `
     <div class="veredito ${r.passou ? "sim" : "nao"}">
@@ -413,13 +423,21 @@ function desenharResumoA() {
     <div class="kpi"><span>Perfil</span><b>${esc(NOMES_PERFIL[e.perfil] || e.perfil)}</b></div>
     <div class="kpi ensaio-link" data-relatorio="${esc(e.relatorio)}"><span>Ensaio${sim}</span><b class="pequeno">${esc(e.nome)}</b></div>`;
 }
+function textoDistancia(p) {
+  if (p.distancia_m !== null) return `${BR(p.distancia_m)} m`;
+  const e = p.estimada;
+  return e ? `<span title="faixa provável ${BR(e.minimo, 0)} a ${BR(e.maximo, 0)} m; régua: ${esc(e.referencia)}">≈ ${BR(e.metros, 0)} m</span>` : "-";
+}
 async function carregarProvaB(trocarPosicao = true) {
   const r = await acao("/api/posicoes");
   if (!r) return;
-  $("#maior-b").textContent = r.maior_distancia_m === null ? "-" : `${r.maior_distancia_m} m`;
+  const medida = r.maior_distancia_m, estimada = r.maior_estimada_m;
+  $("#maior-b").textContent = medida !== null ? `${BR(medida)} m` : estimada !== null ? `≈ ${BR(estimada, 0)} m` : "-";
+  $("#maior-b-nota").textContent = medida === null && estimada !== null ? "estimada pelo sinal"
+    : estimada !== null && estimada > medida ? `≈ ${BR(estimada, 0)} m estimada pelo sinal` : "";
   $("#tabela-b").innerHTML = `<tr><th>Posição</th><th>Distância</th><th>Resultado</th><th>Goodput</th><th>PER</th><th>Pacotes</th><th>Eb/N0</th></tr>` +
     (r.posicoes.map((p) => `<tr class="clicavel ensaio-link" data-relatorio="${esc(p.relatorio)}">
-      <td><b>${esc(p.nome)}</b></td><td class="num">${p.distancia_m === null ? "-" : p.distancia_m + " m"}</td>
+      <td><b>${esc(p.nome)}</b></td><td class="num">${textoDistancia(p)}</td>
       <td><span class="pilula ${p.passou ? "sim" : "nao"}">${p.passou ? "PASSOU" : "não passou"}</span></td>
       <td class="num">${p.goodput_kbps} kbit/s</td><td class="num">${p.per === null ? "-" : (100 * p.per).toFixed(2) + "%"}</td>
       <td class="num">${p.pacotes ?? "-"}</td><td class="num">${p.ebn0_db === null ? "-" : p.ebn0_db.toFixed(1) + " dB"}</td></tr>`).join("") ||
@@ -466,7 +484,7 @@ async function carregarPosicoes(depoisDoRelatorio = false) {
   const r = await acao("/api/posicoes?pasta=" + encodeURIComponent($("#pasta-alcance").value));
   if (!r) return;
   $("#tabela-posicoes").innerHTML = `<tr><th>Posição</th><th>Resultado</th><th>Distância (m)</th></tr>` +
-    (r.posicoes.map((p) => `<tr><td><b>${esc(p.nome)}</b></td><td><span class="pilula ${p.passou ? "sim" : "nao"}">${p.passou ? "PASSOU" : "não passou"}</span></td><td><input data-posicao="${esc(p.nome)}" type="number" step="any" value="${p.distancia_m ?? ""}"></td></tr>`).join("") ||
+    (r.posicoes.map((p) => `<tr><td><b>${esc(p.nome)}</b></td><td><span class="pilula ${p.passou ? "sim" : "nao"}">${p.passou ? "PASSOU" : "não passou"}</span></td><td><input data-posicao="${esc(p.nome)}" data-estimada="${p.estimada ? Math.round(p.estimada.metros) : ""}" type="number" step="any" value="${p.distancia_m ?? ""}" placeholder="${p.estimada ? "≈ " + Math.round(p.estimada.metros) + " (estimada)" : ""}"></td></tr>`).join("") ||
       `<tr><td colspan="3" class="mudo">Nenhuma posição da prova B nesta pasta.</td></tr>`);
   const img = $("#figura-alcance");
   img.classList.toggle("escondido", !r.figura);
@@ -577,6 +595,9 @@ function ligar() {
   $("#botao-parar").addEventListener("click", async () => { est.aoVivo = false; await acao("/api/parar", {}); $("#botao-espectro").textContent = "Ligar"; atualizarEstado(); });
   $("#botao-espectro").addEventListener("click", () => definirAoVivo(!est.aoVivo));
   $("#botao-posicoes").addEventListener("click", () => carregarPosicoes());
+  $("#botao-estimadas").addEventListener("click", () => {
+    $$("#tabela-posicoes input").forEach((i) => { if (!i.value && i.dataset.estimada) i.value = i.dataset.estimada; });
+  });
   $("#botao-alcance").addEventListener("click", () => {
     const distancias = Object.fromEntries($$("#tabela-posicoes input").map((i) => [i.dataset.posicao, i.value]));
     acao("/api/alcance", { pasta: $("#pasta-alcance").value, distancias }).then(atualizarEstado);
@@ -627,3 +648,81 @@ async function iniciar() {
   setInterval(() => { $("#relogio").textContent = new Date().toLocaleTimeString("pt-BR"); }, 1000);
 }
 iniciar();
+
+/* ---------- no ar agora (TX): o pedaço do arquivo que está saindo ---------- */
+const ESTADOS_TX = { iniciando: "preparando", gerando: "gerando o sinal", pronto: "PRONTO", no_ar: "NO AR",
+  concluido: "concluída", erro: "parou com erro", parado: "parado" };
+let buscandoTrecho = false;
+function pacotesPorSegundo(perfil) {
+  const t = est.arquivo && (est.arquivo.tempos || []).find((x) => x.perfil === perfil);
+  return t ? (t.goodput_kbps * 1000) / 1024 : null;
+}
+async function desenharNoAr(t) {
+  if (!t || t.tipo !== "tx" || buscandoTrecho || !$$(".no-ar-agora").length) return;
+  const pps = pacotesPorSegundo(t.perfil);
+  let enviados = 0;
+  if (pps && t.etapa === "no_ar" && t.falta_s !== null) enviados = Math.max(0, Math.floor((t.duracao_s - t.falta_s) * pps));
+  if (pps && !t.rodando && t.etapa === "concluido") enviados = Math.floor(t.duracao_s * pps);
+  buscandoTrecho = true;
+  let r = null;
+  try { r = await api(`/api/trecho?enviados=${enviados}`); } catch { r = null; } finally { buscandoTrecho = false; }
+  if (!r) return;
+  const noAr = t.etapa === "no_ar";
+  const kpi = (rotulo, valor, principal = false) => `<div class="kpi${principal ? " principal" : ""}"><span>${rotulo}</span><b>${valor}</b></div>`;
+  const numeros = [
+    kpi("Pacote no ar", `${(r.atual + 1).toLocaleString("pt-BR")} de ${r.pacotes.toLocaleString("pt-BR")}`, noAr),
+    kpi("Volta do arquivo", r.volta.toLocaleString("pt-BR")),
+    kpi("Pacotes enviados", enviados.toLocaleString("pt-BR"), noAr),
+    kpi("Bytes úteis enviados", tamanho(enviados * 128)),
+    kpi("Taxa (goodput)", pps ? `${BR((pps * 1024) / 1000)} kbit/s` : "-"),
+    kpi("Arquivo", esc(t.arquivo || "-")),
+  ].join("");
+  const fatias = r.trechos.map((p) => r.texto
+    ? `<span class="fatia${p.indice === r.atual ? " atual" : ""}" title="pacote ${p.indice + 1}">${esc(p.texto)}</span>`
+    : `<div class="fatia-hexa${p.indice === r.atual ? " atual" : ""}"><small>pacote ${(p.indice + 1).toLocaleString("pt-BR")}</small><pre>${esc(p.hexa.join("\n"))}</pre></div>`).join("");
+  $$(".no-ar-agora").forEach((el) => {
+    const estado = $(".noar-estado", el);
+    estado.textContent = ESTADOS_TX[t.etapa] || t.etapa;
+    estado.className = "pilula noar-estado " + (noAr ? "nao" : t.etapa === "concluido" ? "sim" : "");
+    $(".noar-numeros", el).innerHTML = numeros;
+    $(".barra-arquivo div", el).style.width = `${(100 * (r.atual + 1)) / r.pacotes}%`;
+    $(".noar-trechos", el).innerHTML = (r.texto ? `<div class="texto-no-ar">${fatias}</div>` : `<div class="hexa-no-ar">${fatias}</div>`) +
+      `<p class="mudo pequeno">${noAr ? "O destaque é o pacote saindo agora (pelo relógio do TX: a taxa no ar é fixa)." : "O começo do arquivo, que sai primeiro."}${r.texto ? "" : " Arquivo binário ou criptografado: os bytes em hexadecimal."}</p>`;
+  });
+}
+
+/* ---------- recebendo agora (RX): pacotes e velocidade enquanto decodifica ---------- */
+function desenharRecebendo(t) {
+  const cartoes = $$(".recebendo");
+  if (!t || !(t.tipo === "rx" || t.tipo === "simulado") || !cartoes.length) return;
+  const av = t.avanco || [];
+  const ultimo = av[av.length - 1];
+  // velocidade por bloco: pacotes novos * 1024 bits / segundos de gravação do bloco
+  const xs = [], ys = [];
+  let bits = 0, segundos = 0;
+  av.forEach(([lido, , certos], i) => {
+    const [antes, , certosAntes] = i ? av[i - 1] : [0, 0, 0];
+    const dt = lido - antes, novos = certos - certosAntes;
+    if (dt <= 0) return;
+    xs.push(lido); ys.push((novos * 1024) / dt / 1000);
+    if (novos > 0) { bits += novos * 1024; segundos += dt; }
+  });
+  const gravando = t.etapa === "gravando" || (t.etapa === "iniciando" && t.tipo === "rx");
+  const estado = !t.rodando ? (t.etapa === "erro" ? "erro" : "concluído") : ultimo ? "decodificando" : gravando ? "gravando" : "preparando";
+  const kpi = (rotulo, valor, principal = false) => `<div class="kpi${principal ? " principal" : ""}"><span>${rotulo}</span><b>${valor}</b></div>`;
+  const numeros = [
+    kpi("Pacotes certos", ultimo ? ultimo[2].toLocaleString("pt-BR") : "-", true),
+    kpi("Goodput até agora", segundos ? `${BR(bits / segundos / 1000)} kbit/s` : "-", true),
+    kpi("Decodificado", ultimo ? `${BR(ultimo[0])} de ${BR(ultimo[1])} s` : "-"),
+    kpi("Bytes úteis", ultimo ? tamanho(ultimo[2] * 128) : "-"),
+  ].join("");
+  cartoes.forEach((el) => {
+    el.classList.add("mostrar");
+    const pilula = $(".rx-estado", el);
+    pilula.textContent = gravando && t.rodando ? `gravando${t.falta_s !== null ? " · " + Math.ceil(t.falta_s) + " s" : ""}` : estado;
+    pilula.className = "pilula rx-estado " + (estado === "concluído" ? "sim" : t.rodando ? "nao" : "");
+    $(".rx-numeros", el).innerHTML = numeros;
+    $(".barra-arquivo div", el).style.width = ultimo ? `${(100 * ultimo[0]) / ultimo[1]}%` : "0%";
+    if (xs.length) grafico($(".rx-grafico", el), xs, ys, { barras: true, rotuloX: "s da gravação · kbit/s" });
+  });
+}
