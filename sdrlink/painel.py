@@ -12,14 +12,13 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, field
-from functools import cache
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from sdrlink import config, metricas, prova
-from sdrlink.transmissor import TAMANHO_PAYLOAD, ConfigTransmissor, pacotes_que_cabem
+from sdrlink import config, diagnostico, metricas, prova
+from sdrlink.transmissor import TAMANHO_PAYLOAD
 
 PERFIS_DA_PROVA = {
     "a": ("prova-a-8psk", "prova-a", "prova-a-fec"),
@@ -559,15 +558,6 @@ def tipo_do_conteudo(nome: str, dados: bytes) -> str:
     return "texto" if texto_legivel(dados) is not None else "binário"
 
 
-@cache
-def _pacotes_em_60_s(perfil: str) -> int:
-    p = config.perfil(perfil)
-    cfg = ConfigTransmissor(
-        p.modem(), p.taxa_sps, p.deslocamento_hz, fec=p.fec, emendar_caudas=p.emendar_caudas
-    )
-    return pacotes_que_cabem(cfg, DURACAO_PROVA_S)
-
-
 def tempos_por_perfil(pacotes: int) -> list[dict[str, Any]]:
     """Para cada perfil: quanto tempo o arquivo leva no ar e quanto dele cabe nos 60 s.
 
@@ -578,7 +568,7 @@ def tempos_por_perfil(pacotes: int) -> list[dict[str, Any]]:
         raise ValueError("arquivo sem pacotes")
     linhas = []
     for perfil in PERFIS_DOS_TEMPOS:
-        cabem = _pacotes_em_60_s(perfil)
+        cabem = diagnostico.pacotes_na_janela(perfil, DURACAO_PROVA_S)
         bits = cabem * TAMANHO_PAYLOAD * BITS_POR_BYTE
         linhas.append({
             "perfil": perfil, "nome": NOMES_DOS_PERFIS[perfil],
@@ -684,3 +674,59 @@ def conferir_recebido(saida_rx: Path, pasta_professor: Path) -> dict[str, Any] |
         "arquivo": destino,
         "texto": None if texto is None else texto[:CARACTERES_DA_PREVIA],
     }  # fmt: skip
+
+
+# ---------------------------------------------------------------------------
+# Diagnóstico (bloco 40): por que passou ou não, e o que mudou desde o último que passou
+# ---------------------------------------------------------------------------
+
+
+def medidas_do_ensaio(relatorio: Path) -> diagnostico.Medidas:
+    """Os números do ensaio para o diagnóstico (resumo e registro do RX).
+
+    Raises:
+        FileNotFoundError: o resumo do ensaio não existe.
+    """
+    base = relatorio.with_name(relatorio.name.removesuffix("_relatorio.md"))
+    resumo_arquivo = base.with_name(base.name + "_resumo.json")
+    if not resumo_arquivo.is_file():
+        raise FileNotFoundError(f"resumo não encontrado: {resumo_arquivo}")
+    resumo = _ler_json(resumo_arquivo)
+    rx = _ler_json(base.with_name(base.name + "_rx.json"))
+    return diagnostico.Medidas.do_ensaio(base.name, resumo, rx)
+
+
+def ultimo_que_passou(
+    relatorio: Path, pasta_provas: Path, raiz: Path
+) -> tuple[str, diagnostico.Medidas] | None:
+    """O ensaio anterior mais recente da mesma prova e do mesmo perfil que passou.
+
+    Um ensaio de verdade só se compara com outro de verdade (não com uma simulação).
+    """
+    atual = relativo(relatorio, raiz)
+    ensaios = listar_ensaios(pasta_provas, raiz)
+    este = next((e for e in ensaios if e["relatorio"] == atual), None)
+    if este is None:
+        return None
+    simulado = este["nome"].startswith("simulado")
+    for e in ensaios:
+        if (e["quando"] < este["quando"] and e["passou"] and e["prova"] == este["prova"]
+                and e["perfil"] == este["perfil"]
+                and e["nome"].startswith("simulado") == simulado):  # fmt: skip
+            try:
+                return e["nome"], medidas_do_ensaio(raiz / e["relatorio"])
+            except (OSError, ValueError, KeyError):
+                continue
+    return None
+
+
+def diagnostico_do_ensaio(relatorio: Path, pasta_provas: Path, raiz: Path) -> dict[str, Any]:
+    """O diagnóstico completo de um ensaio, no formato da página."""
+    medidas = medidas_do_ensaio(relatorio)
+    resultado = ler_resultado(relatorio)
+    anterior = ultimo_que_passou(relatorio, pasta_provas, raiz)
+    saida = diagnostico.diagnosticar(
+        medidas, None if anterior is None else anterior[1], resultado.passou
+    )
+    saida["comparado_com"] = None if anterior is None else anterior[0]
+    return saida

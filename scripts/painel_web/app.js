@@ -19,7 +19,9 @@ const PAGINAS = {
 const est = {
   papel: "tx", perfilA: "prova-a", desde: 0, tarefa: null, prefs: {},
   ensaios: [], filtro: "", aberto: null, aoVivo: false, pagina: "inicio", arquivo: null,
+  tarefaId: null, log: [],
 };
+const MAX_LOG = 400, LINHAS_NA_PAGINA = 16;
 
 /* ---------- utilidades ---------- */
 async function api(rota, corpo) {
@@ -164,7 +166,8 @@ function desenharFaixa(t) {
   let [classe, titulo, detalhe] = ["ocioso", "Pronto para começar", "Escolha uma prova no menu."];
   if (t) {
     const mapa = ROTULOS[t.tipo] || {};
-    if (t.etapa === "erro") [classe, titulo, detalhe] = ["erro", "Terminou com erro", "Veja a saída em Registro"];
+    const problema = problemasParaMostrar(t).filter((p) => p.estado === "erro").pop();
+    if (t.etapa === "erro") [classe, titulo, detalhe] = ["erro", problema ? problema.titulo : "Terminou com erro", problema ? problema.acao : "Veja a saída em Registro"];
     else if (t.etapa === "parado") [classe, titulo, detalhe] = ["ocioso", "Parado", "A tarefa foi interrompida"];
     else [classe, titulo, detalhe] = mapa[t.etapa] || mapa._ || ["info", t.script, t.etapa];
   }
@@ -195,9 +198,17 @@ async function atualizarEstado() {
   if (!$("#pasta-alcance").value) $("#pasta-alcance").value = e.pasta_hoje;
   est.aoVivo = e.ao_vivo;
   const t = e.tarefa;
+  if (t && t.id !== est.tarefaId) {
+    // tarefa nova: pede de novo desde a primeira linha
+    const primeira = est.tarefaId === null && est.desde === 0;
+    est.tarefaId = t.id;
+    est.log = [];
+    if (!primeira) { est.desde = 0; desenharLog(t); return atualizarEstado(); }
+  }
   if (t) {
-    if (t.total_linhas < est.desde) est.desde = 0;
     if (t.linhas.length) {
+      t.linhas.forEach((l, i) => est.log.push([l, t.tons[i] || ""]));
+      est.log.splice(0, Math.max(0, est.log.length - MAX_LOG));
       const c = $("#console");
       c.textContent += t.linhas.join("\n") + "\n";
       c.scrollTop = c.scrollHeight;
@@ -208,6 +219,23 @@ async function atualizarEstado() {
   }
   est.tarefa = t;
   desenharFaixa(t);
+  desenharLog(t);
+}
+function problemasParaMostrar(t) {
+  // com uma explicação específica (Pluto, RTL, arquivo), os erros genéricos só atrapalham
+  const todos = (t && t.problemas || []).filter((p) => p.estado !== "info");
+  const especificos = todos.filter((p) => !p.generico);
+  return especificos.some((p) => p.estado === "erro") ? especificos : todos;
+}
+function desenharLog(t) {
+  const linhas = est.log.slice(-LINHAS_NA_PAGINA).map(([l, tom]) => `<span class="tom-${tom || "normal"}">${esc(l)}</span>`).join("\n");
+  const problemas = problemasParaMostrar(t).slice(-4).reverse();
+  $$(".log-vivo").forEach((el) => {
+    const pre = $(".linhas-log", el);
+    if (est.log.length) { pre.innerHTML = linhas; pre.scrollTop = pre.scrollHeight; }
+    $(".problemas", el).innerHTML = problemas.map((p) => `
+      <div class="problema ${p.estado}"><b>${esc(p.titulo)}</b><span>${esc(p.acao)}</span></div>`).join("");
+  });
 }
 function aoTerminar(t) {
   if ((t.tipo === "rx" || t.tipo === "simulado") && t.relatorio) {
@@ -299,7 +327,8 @@ function desenharResultado(r) {
       <div><strong>${r.passou ? "PASSA" : "NÃO PASSA"}</strong><p>${esc(r.veredito)}</p></div>
       <div class="etiqueta">Prova ${r.prova.toUpperCase()}<br>${esc(r.perfil)}<br>${esc(r.relatorio.split("/").pop().replace("_relatorio.md", ""))}</div>
     </div>
-    ${r.recomendacao ? `<div class="recomendacao">${esc("Recomendação pelo sinal medido: " + r.recomendacao)}</div>` : ""}
+    ${diagnosticoHtml(r)}
+    ${r.recomendacao ? `<div class="recomendacao">${esc("Recomendação pelo sinal medido: " + amigavel(r.recomendacao))}</div>` : ""}
     <div class="cartoes">${kpis}</div>
     <div class="graficos">
       <div class="cartao"><h3>Espectro do ensaio</h3><div class="grafico" id="g-espectro"></div></div>
@@ -317,6 +346,21 @@ function desenharResultado(r) {
     ${r.figura ? `<div class="cartao"><h3>Figura do relatório</h3><img class="figura" src="${url(r.figura)}" data-legenda="${esc(r.figura)}"></div>` : ""}`;
   if (r.espectro) grafico($("#g-espectro"), r.espectro.f_khz, r.espectro.db, { marcas: r.limites_banda_khz, rotuloX: "kHz do centro" });
   grafico($("#g-pacotes"), r.por_segundo.map((_, i) => i), r.por_segundo, { barras: true, rotuloX: "segundos" });
+}
+const ICONES = { ok: "✓", alerta: "!", erro: "✕", info: "i" };
+function diagnosticoHtml(r) {
+  const d = r.diagnostico;
+  if (!d) return "";
+  const c = d.causa;
+  const causa = c
+    ? `<div class="causa ${c.estado}"><span class="causa-rotulo">${r.passou ? "Atenção" : "Por que não passou"}</span><b>${esc(c.titulo)}</b><p>${esc(c.detalhe)}</p>${c.acao ? `<p class="acao"><b>O que fazer:</b> ${esc(c.acao)}</p>` : ""}</div>`
+    : `<div class="causa ok"><span class="causa-rotulo">Diagnóstico</span><b>${r.passou ? "Tudo dentro do esperado" : "Nenhuma causa clara"}</b><p>${r.passou ? "Nenhuma verificação apontou problema." : "As verificações não acharam um problema; repita o ensaio e compare."}</p></div>`;
+  const itens = d.itens.map((i) => `
+    <li class="${i.estado}"><span class="marca-estado">${ICONES[i.estado]}</span><div><b>${esc(i.titulo)}</b><small>${esc(i.detalhe)}</small>${i.acao && i.estado !== "ok" ? `<small class="acao">${esc(i.acao)}</small>` : ""}</div></li>`).join("");
+  const resumo = `${d.erros} erro${d.erros === 1 ? "" : "s"}, ${d.alertas} alerta${d.alertas === 1 ? "" : "s"}`;
+  return `<div class="cartao diagnostico">${causa}
+    <h3 class="subtitulo">Verificações <span class="mudo pequeno">(${resumo})</span></h3>
+    <ul class="verificacoes">${itens}</ul></div>`;
 }
 function conferencia(r) {
   const c = r.conferencia;
@@ -339,6 +383,8 @@ function conferencia(r) {
     <div class="acoes"><a class="botao" href="${url(c.arquivo)}" download="${esc(c.original)}">Baixar o arquivo recuperado</a></div>
   </div>`;
 }
+// as frases dos scripts falam em --perfil X; no painel, o nome do perfil
+const amigavel = (texto) => String(texto).replace(/use --perfil (\S+)/g, (_, p) => `use ${NOMES_PERFIL[p] || p}`);
 const NOMES_PERFIL = { "prova-a-8psk": "8-PSK", "prova-a": "DQPSK", "prova-a-fec": "DQPSK + FEC" };
 function mostrarRecomendacao(texto, aplicar = false) {
   const m = /--perfil (\S+)/.exec(texto);
@@ -347,9 +393,9 @@ function mostrarRecomendacao(texto, aplicar = false) {
   if (aplicar && m) {
     escolherPerfilA(m[1]);
     acao("/api/preferencias", { perfil_a: m[1] });
-    el.innerHTML = `<div class="instrucao">Use <b>${NOMES_PERFIL[m[1]] || m[1]}</b> no ensaio que vale. ${est.papel === "rx" ? "Diga ao TX para escolher o mesmo perfil." : ""}<br><small>${esc(texto)}</small></div>`;
+    el.innerHTML = `<div class="instrucao">Use <b>${NOMES_PERFIL[m[1]] || m[1]}</b> no ensaio que vale. ${est.papel === "rx" ? "Diga ao TX para escolher o mesmo perfil." : ""}<br><small>${esc(amigavel(texto))}</small></div>`;
   } else {
-    el.textContent = "Último teste: " + texto;
+    el.textContent = "Último teste: " + amigavel(texto);
   }
   el.classList.remove("escondido");
 }

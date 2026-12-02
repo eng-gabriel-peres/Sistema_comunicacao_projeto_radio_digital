@@ -182,6 +182,11 @@ def test_servidor_reprocessa_e_mostra_o_resultado(servidor: Any) -> None:
             for e in json.loads(_get(base, "/api/ensaios")[1])["ensaios"]
         )
         assert _get(base, "/arquivo?c=" + r["figura"])[0] == 200
+        d = r["diagnostico"]
+        assert d["itens"][0] == {"estado": "ok", "titulo": "Sinal do TX recebido",
+                                 "detalhe": "40 pacotes com CRC certo.", "acao": ""}  # fmt: skip
+        # o ensaio do teste fica em dados/prova: compara com o último real que passou, se houver
+        assert len(d["itens"]) == 9 + (d["comparado_com"] is not None)
         c = r["conferencia"]
         assert c["original"] == "prof.enc" and c["pedacos"] == 40 and c["identico"]
         assert c["percentual"] == 100 and c["sha256"] == c["sha256_original"]
@@ -410,3 +415,45 @@ def test_servidor_pasta_do_professor(servidor: Any) -> None:
     Path(enc).unlink()
     assert json.loads(_get(base, "/api/arquivos")[1])["escolhido"]["nome"] == "texto.txt"
     assert modulo.arquivo_escolhido() == modulo.PASTA_DO_PROFESSOR / "texto.txt"
+
+
+def test_servidor_explica_o_erro_da_tarefa(servidor: Any) -> None:
+    """Uma tarefa que falha: a página recebe o problema explicado e as linhas com o tom."""
+    modulo, base = servidor
+    modulo.ESTADO.iniciar("tx", "prova_tx.py", ["nao_existe.enc", "--prova", "a"], 0.0)
+    tarefa = _esperar_fim(base)
+    assert tarefa["etapa"] == "erro" and isinstance(tarefa["id"], float)
+    problema = tarefa["problemas"][0]
+    assert (
+        problema["estado"] == "erro" and problema["titulo"] == "Problema com o arquivo do professor"
+    )
+    assert len(tarefa["tons"]) == len(tarefa["linhas"]) and "erro" not in tarefa["tons"][:1]
+    parcial = json.loads(_get(base, "/api/estado?desde=1")[1])["tarefa"]
+    assert len(parcial["tons"]) == len(parcial["linhas"]) == tarefa["total_linhas"] - 1
+
+
+def test_diagnostico_compara_com_o_ultimo_real_que_passou(tmp_path: Path) -> None:
+    pasta = tmp_path / "dados" / "prova" / "hoje"
+    pasta.mkdir(parents=True)
+    ensaios = [  # nome, PER, Eb/N0 (na ordem em que foram gravados)
+        ("prova_a_sala_1", 0.0, 21.0),
+        ("prova_a_sala_2", 0.5, 12.0),  # não passou: não serve de referência
+        ("simulado_a_sala_3", 0.0, 22.0),  # simulação: não serve para um ensaio de verdade
+        ("prova_a_sala_4", 0.3, 15.0),
+    ]
+    for n, (nome, per, ebn0) in enumerate(ensaios):
+        resumo = {"prova": "a", "perfil": "prova-a", "captura": f"{nome}.npy", "per": per,
+                  "pacotes_unicos": 70000, "ebn0_db": ebn0, "banda_99_khz": 750.0,
+                  "goodput_bps": 1.2e6}  # fmt: skip
+        arquivo = pasta / f"{nome}_resumo.json"
+        arquivo.write_text(json.dumps(resumo), encoding="utf-8")
+        (pasta / f"{nome}_rx.json").write_text("{}", encoding="utf-8")
+        os.utime(arquivo, (1_000_000 + n, 1_000_000 + n))
+    provas = tmp_path / "dados" / "prova"
+    d = painel.diagnostico_do_ensaio(pasta / "prova_a_sala_4_relatorio.md", provas, tmp_path)
+    assert d["comparado_com"] == "prova_a_sala_1"
+    assert "O sinal chegou 6.0 dB mais fraco" in d["itens"][-1]["detalhe"]
+    assert d["causa"]["titulo"] == "Sinal fraco para este perfil"
+    sim = painel.ultimo_que_passou(pasta / "simulado_a_sala_3_relatorio.md", provas, tmp_path)
+    assert sim is None  # nenhuma simulação passou antes dela
+    assert painel.ultimo_que_passou(pasta / "nao_existe_relatorio.md", provas, tmp_path) is None

@@ -17,7 +17,7 @@ from __future__ import annotations
 import time
 import warnings
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import Any
 
@@ -210,6 +210,20 @@ def _abrir(config: ConfigPluto) -> Any:
         f"não foi possível abrir o Pluto (tentei {', '.join(tentados)}): {primeiro_erro}. "
         "Confira o cabo USB e se o Pluto terminou de ligar (cerca de 30 s)."
     ) from primeiro_erro
+
+
+def conferir(config: ConfigPluto) -> ConfigPluto:
+    """Abre o Pluto antes do aviso de pronto; devolve a configuração com o endereço que respondeu.
+
+    No painel (02/12), sem Pluto ligado, o TX anunciava PRONTO e NO AR e só descobria a
+    falta do Pluto ao começar a transmitir: o RX gravaria o vazio. Conferindo antes de
+    gerar o sinal, o erro aparece em 1 s e o RX nunca recebe um PRONTO falso.
+
+    Raises:
+        RuntimeError: Pluto não encontrado.
+    """
+    sdr = _abrir(config)
+    return replace(config, uri=str(getattr(sdr, "uri", None) or config.uri))
 
 
 def pluto_responde(uri: str) -> bool:

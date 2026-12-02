@@ -129,6 +129,26 @@ def _pacotes(args: argparse.Namespace, config: ConfigTransmissor) -> tuple[list[
     return transmissor.numerar(payloads), cabem
 
 
+def _no_pluto(
+    args: argparse.Namespace,
+    perfil: Perfil,
+    pacotes: list[Pacote],
+    config: ConfigTransmissor,
+    log: list[RegistroTx],
+) -> float:
+    """Confere o Pluto, avisa o PRONTO, espera o atraso e transmite; devolve o tempo no ar."""
+    pluto = pluto_tx.ConfigPluto(perfil.lo_hz, perfil.taxa_sps, args.ganho_db, args.uri)
+    pluto = pluto_tx.conferir(pluto)  # antes do PRONTO: sem Pluto, o erro sai já (02/12)
+    print(f"Pluto encontrado em {pluto.uri}", flush=True)
+    blocos = fonte_de_blocos(pacotes, config, args.duracao_s, log, args.pre_gerar)
+    print(f"Sinal pronto; no ar em {args.atraso_s:g} s", flush=True)
+    time.sleep(args.atraso_s)
+    no_ar = time.time()
+    print(f"No ar desde {datetime.now().strftime('%H:%M:%S')}", flush=True)
+    pluto_tx.transmitir_fluxo(pluto, blocos)
+    return round(time.time() - no_ar, 2)
+
+
 def main() -> int:
     """Confere a banda, transmite (ou simula) e grava o log do TX."""
     args, perfil = _argumentos()
@@ -155,14 +175,7 @@ def main() -> int:
         args.simular.parent.mkdir(parents=True, exist_ok=True)
         np.save(args.simular, (sinal / pluto_tx.FUNDO_ESCALA_DAC).astype(np.complex64))
     else:
-        pluto = pluto_tx.ConfigPluto(perfil.lo_hz, perfil.taxa_sps, args.ganho_db, args.uri)
-        blocos = fonte_de_blocos(pacotes, config, args.duracao_s, log, args.pre_gerar)
-        print(f"Sinal pronto; no ar em {args.atraso_s:g} s", flush=True)
-        time.sleep(args.atraso_s)
-        no_ar = time.time()
-        print(f"No ar desde {datetime.now().strftime('%H:%M:%S')}", flush=True)
-        pluto_tx.transmitir_fluxo(pluto, blocos)
-        tempo_no_ar = round(time.time() - no_ar, 2)
+        tempo_no_ar = _no_pluto(args, perfil, pacotes, config, log)
     nome = f"tx_{carimbo_de_tempo()}"
     caminho_log = transmissor.gravar_log(log, args.pasta / f"{nome}.txt")
     registro = {
