@@ -228,7 +228,7 @@ Legenda: ✅ atendido com evidência; 🟡 atendido em simulação ou em parte, 
 | PRC-02 | ❌ | **Registro de uso de IA vazio em todas as etapas**; tem de ser texto da equipe (P1) | todas |
 | PRC-03 | 🟡 | Logs de simulação e de calibração versionados com a versão do código; capturas das provas no dia | todas |
 | PRC-04 | 🟡 | Relatórios por etapa e relatório final com análise de falhas; falta a parte medida | 7 |
-| PRC-05 | ⏳ | Defesa oral individual; perguntas prováveis em [relatorio_final.md](relatorio_final.md), seção 10 | 7 |
+| PRC-05 | ⏳ | Defesa oral individual, no dia da prova | 7 |
 
 ## 7. Ambiente de desenvolvimento
 

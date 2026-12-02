@@ -58,7 +58,7 @@ Legenda: ✅ atendido com evidência; 🟡 atendido em simulação ou em parte, 
 | 4.7 | Etapa 4: AWGN, fase, offset e temporização nas três modulações; BER × Eb/N0 contra a teoria; offset típico | ✅ | etapa4_canal.md |
 | 4.8 | Etapa 5: goodput, PER, BER, banda e sensibilidade medidos; comparação simulação × medição | 🟡 | ferramentas, referência simulada e protocolo prontos; **medições na bancada** |
 | 4.9 | Etapa 6: melhorar velocidade, robustez ou alcance; comparar com a versão anterior nas mesmas condições | 🟡 | em simulação, em todos os blocos 06 a 24; **falta confirmar no ar** |
-| 4.10 | Etapa 7: provas, apresentação e defesa | ❌ | dia da prova; roteiro e perguntas prováveis prontos |
+| 4.10 | Etapa 7: provas, apresentação e defesa | ❌ | dia da prova; roteiro pronto |
 | 4.11 | Prazos | ❌ | Etapas 1, 2 e 3 entregues depois do prazo |
 
 ## 5. Definições de desempenho (seção 7)
