@@ -52,3 +52,7 @@ entregas/*.html
 
 # mermaid.js baixado pelo gerar_relatorio
 ferramentas/.cache/
+
+# Arquivo do professor (bloco 39): a pasta vai no git, o arquivo da prova não.
+arquivo_do_professor/*
+!arquivo_do_professor/LEIA-ME.md

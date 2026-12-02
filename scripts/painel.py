@@ -17,6 +17,7 @@ import contextlib
 import json
 import mimetypes
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -28,16 +29,16 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import numpy as np
 
 from sdrlink import config, painel
 from sdrlink.registro import versao_do_codigo
-from sdrlink.transmissor import TAMANHO_PAYLOAD
 
 RAIZ = Path(__file__).resolve().parents[1]
 WEB = Path(__file__).resolve().parent / "painel_web"
+PASTA_DO_PROFESSOR = RAIZ / painel.PASTA_DO_PROFESSOR
 PREFERENCIAS = Path.home() / ".sdrlink_painel.json"
 PORTA_PADRAO = 8765
 MAX_LINHAS = 4000
@@ -234,17 +235,40 @@ class Estado:
 ESTADO = Estado()
 
 
-def escolher_arquivo_nativo() -> str:
-    """Abre a janela de arquivos do Windows (num processo à parte) e devolve o caminho escolhido."""
-    codigo = (
-        "import tkinter as tk; from tkinter import filedialog; r = tk.Tk(); r.withdraw(); "
-        "r.attributes('-topmost', True); print(filedialog.askopenfilename("
-        "title='Arquivo do professor'))"
-    )
-    r = subprocess.run(  # noqa: S603 (o próprio python, com código fixo)
-        [sys.executable, "-c", codigo], capture_output=True, text=True, check=False, timeout=600
-    )
-    return r.stdout.strip()
+def arquivo_escolhido() -> Path | None:
+    """O arquivo do professor em uso.
+
+    É o guardado nas preferências; se ele sumiu, o mais novo da pasta do professor (que
+    passa a ser o guardado).
+    """
+    guardado = str(ler_preferencias().get("arquivo") or "")
+    if guardado and Path(guardado).is_file():
+        return Path(guardado)
+    arquivos = painel.listar_arquivos_do_professor(PASTA_DO_PROFESSOR)
+    if not arquivos:
+        return None
+    salvar_preferencias({"arquivo": arquivos[0]["caminho"]})
+    return Path(arquivos[0]["caminho"])
+
+
+def abrir_pasta(pasta: Path) -> None:
+    """Abre a pasta no Explorador de Arquivos (no Windows); nos outros sistemas, no padrão."""
+    pasta.mkdir(parents=True, exist_ok=True)
+    if hasattr(os, "startfile"):
+        os.startfile(pasta)  # noqa: S606 (pasta fixa do projeto)
+    else:
+        abridor = shutil.which("xdg-open") or shutil.which("open")
+        if abridor:
+            subprocess.Popen([abridor, str(pasta)])  # noqa: S603
+
+
+SEM_ARQUIVO = "coloque o arquivo do professor na página Arquivo do professor"
+
+
+def _arquivo_do_pedido(d: dict[str, Any]) -> Path:
+    if _texto(d, "arquivo"):
+        return Path(str(d["arquivo"]))
+    return arquivo_escolhido() or Path()
 
 
 def _texto(dados: dict[str, Any], chave: str) -> str | None:
@@ -299,38 +323,54 @@ def rota_plutos(_: Manipulador, __: dict[str, Any]) -> dict[str, Any]:
     return {"respondem": respondem}
 
 
-def rota_escolher_arquivo(_: Manipulador, __: dict[str, Any]) -> dict[str, Any]:
-    """A janela de arquivos do Windows, para o arquivo do professor."""
-    caminho = escolher_arquivo_nativo()
-    if caminho:
-        salvar_preferencias({"arquivo": caminho})
-    return {"arquivo": caminho, "info": _info_arquivo(caminho)}
+def rota_receber_arquivo(_: Manipulador, d: dict[str, Any]) -> dict[str, Any]:
+    """O arquivo arrastado para a página: vai para a pasta do professor e passa a ser o usado."""
+    destino = painel.guardar_arquivo_do_professor(PASTA_DO_PROFESSOR, str(d["nome"]), d["dados"])
+    salvar_preferencias({"arquivo": str(destino)})
+    return {"arquivo": str(destino)}
 
 
-def _info_arquivo(caminho: str) -> dict[str, Any] | None:
-    arquivo = Path(caminho) if caminho else None
-    if arquivo is None or not arquivo.is_file():
-        return None
-    tamanho = arquivo.stat().st_size
-    return {"nome": arquivo.name, "tamanho": tamanho,
-            "pacotes": -(-tamanho // TAMANHO_PAYLOAD)}  # fmt: skip
+def rota_arquivos(_: Manipulador, __: dict[str, Any]) -> dict[str, Any]:
+    """A pasta do professor: os arquivos dela e o escolhido, descrito para a página."""
+    escolhido = arquivo_escolhido()
+    info = None
+    if escolhido is not None:
+        try:
+            info = painel.descrever_arquivo(escolhido)
+        except ValueError as erro:
+            info = {"nome": escolhido.name, "caminho": str(escolhido), "erro": str(erro)}
+    return {
+        "pasta": str(PASTA_DO_PROFESSOR),
+        "arquivos": painel.listar_arquivos_do_professor(PASTA_DO_PROFESSOR),
+        "escolhido": info,
+    }
 
 
-def rota_info_arquivo(_: Manipulador, q: dict[str, Any]) -> dict[str, Any]:
-    """Tamanho e pacotes de um arquivo (para a página mostrar ao lado do nome)."""
-    return {"info": _info_arquivo(str(q.get("caminho", "")))}
+def rota_usar_arquivo(_: Manipulador, d: dict[str, Any]) -> dict[str, Any]:
+    """Passa a usar um arquivo (da pasta do professor ou um caminho digitado)."""
+    caminho = Path(str(d.get("caminho", "")))
+    if not caminho.is_file():
+        raise ValueError(f"arquivo não encontrado: {caminho}")
+    salvar_preferencias({"arquivo": str(caminho)})
+    return {"arquivo": str(caminho)}
+
+
+def rota_abrir_pasta(_: Manipulador, __: dict[str, Any]) -> dict[str, Any]:
+    """Abre a pasta do professor no Explorador, para colar o arquivo lá."""
+    abrir_pasta(PASTA_DO_PROFESSOR)
+    return {"pasta": str(PASTA_DO_PROFESSOR)}
 
 
 def rota_tx(_: Manipulador, d: dict[str, Any]) -> dict[str, Any]:
     """Começa o prova_tx.py (teste rápido de 15 s ou a transmissão de 60 s)."""
     teste = bool(d.get("teste"))
     pedido = painel.PedidoTx(
-        arquivo=Path(str(d.get("arquivo", ""))), prova=str(d["prova"]), perfil=str(d["perfil"]),
+        arquivo=_arquivo_do_pedido(d), prova=str(d["prova"]), perfil=str(d["perfil"]),
         ganho_db=_numero(d, "ganho_db") or painel.GANHO_TX_MAXIMO_DB, uri=_texto(d, "uri"),
         teste=teste, deslocamento_hz=_numero(d, "deslocamento_hz"),
     )  # fmt: skip
     if not pedido.arquivo.is_file():
-        raise ValueError("escolha o arquivo do professor primeiro (Configuração)")
+        raise ValueError(SEM_ARQUIVO)
     duracao = painel.DURACAO_TESTE_S if teste else painel.DURACAO_PROVA_S
     ESTADO.iniciar("tx", "prova_tx.py", pedido.argumentos(), duracao)
     return {"ok": True}
@@ -434,6 +474,12 @@ def rota_resultado(_: Manipulador, q: dict[str, Any]) -> dict[str, Any]:
         f, db = painel.espectro_da_captura(resultado.captura, perfil.taxa_sps)
         saida["espectro"] = {"f_khz": f, "db": db}
     saida["relatorio"] = painel.relativo(relatorio, RAIZ)
+    saida["conferencia"] = None
+    if resultado.saida is not None:
+        conferencia = painel.conferir_recebido(resultado.saida, PASTA_DO_PROFESSOR)
+        if conferencia is not None:
+            conferencia["arquivo"] = painel.relativo(conferencia["arquivo"], RAIZ)
+        saida["conferencia"] = conferencia
     return saida
 
 
@@ -454,9 +500,9 @@ def rota_posicoes(_: Manipulador, q: dict[str, Any]) -> dict[str, Any]:
 
 def rota_simular(_: Manipulador, d: dict[str, Any]) -> dict[str, Any]:
     """Começa um ensaio simulado (sem rádio): o TX gera, o canal soma ruído, o RX decodifica."""
-    arquivo = Path(str(d.get("arquivo", "")))
+    arquivo = _arquivo_do_pedido(d)
     if not arquivo.is_file():
-        raise ValueError("escolha o arquivo do professor primeiro (Configuração)")
+        raise ValueError(SEM_ARQUIVO)
     prova_ = str(d["prova"])
     perfil = str(d.get("perfil") or painel.PERFIL_PADRAO[prova_])
     painel.PedidoRx(prova_, perfil, 0.0).argumentos()  # confere prova e perfil
@@ -491,15 +537,16 @@ ROTAS_GET: dict[str, Rota] = {
     "/api/estado": rota_estado, "/api/quadro_ao_vivo": rota_quadro_ao_vivo,
     "/api/ensaios": rota_ensaios, "/api/resultado": rota_resultado,
     "/api/posicoes": rota_posicoes, "/api/imagens": rota_imagens,
-    "/api/info_arquivo": rota_info_arquivo,
+    "/api/arquivos": rota_arquivos,
 }  # fmt: skip
 ROTAS_POST: dict[str, Rota] = {
     "/api/preferencias": rota_preferencias, "/api/plutos": rota_plutos,
-    "/api/escolher_arquivo": rota_escolher_arquivo, "/api/tx": rota_tx, "/api/rx": rota_rx,
+    "/api/tx": rota_tx, "/api/rx": rota_rx,
     "/api/canal": rota_canal, "/api/tom": rota_tom, "/api/calibrar": rota_calibrar,
     "/api/aplicar_calibracao": rota_aplicar_calibracao, "/api/ambiente": rota_ambiente,
     "/api/parar": rota_parar, "/api/ao_vivo": rota_ao_vivo, "/api/alcance": rota_alcance,
-    "/api/simular": rota_simular,
+    "/api/simular": rota_simular, "/api/usar_arquivo": rota_usar_arquivo,
+    "/api/abrir_pasta": rota_abrir_pasta,
 }  # fmt: skip
 
 
@@ -524,8 +571,16 @@ class Manipulador(BaseHTTPRequestHandler):
         """API que muda alguma coisa (começa tarefa, guarda preferência...)."""
         url = urlparse(self.path)
         tamanho = int(self.headers.get("Content-Length") or 0)
+        if tamanho > painel.MAX_ARQUIVO_BYTES:
+            self._responder(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"erro": "arquivo grande demais"})
+            return
+        corpo = self.rfile.read(tamanho)
+        if url.path == "/api/receber_arquivo":
+            nome = unquote(self.headers.get("X-Nome") or "")
+            self._api(rota_receber_arquivo, {"nome": nome, "dados": corpo})
+            return
         try:
-            dados = json.loads(self.rfile.read(tamanho) or b"{}")
+            dados = json.loads(corpo or b"{}")
         except ValueError:
             dados = {}
         rota = ROTAS_POST.get(url.path)

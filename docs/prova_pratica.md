@@ -7,10 +7,16 @@
 
 Dois cliques em **`painel.bat`**, na pasta do repositório. Abre uma janela preta (é o servidor: **deixe aberta**; fechar encerra o painel) e o painel abre sozinho no navegador. Ele não precisa de internet.
 
-No canto de baixo do menu, marque **"Este PC é o": TX · Pluto** (Gabriel) ou **RX · RTL** (Heitor). Cada página passa a mostrar só os botões daquele lado.
+Na página **Início**, clique em **TX · transmissão** (Gabriel) ou **RX · recepção** (Heitor). A mesma escolha fica no canto de baixo do menu. Cada página passa a mostrar só os botões daquele lado.
 
-**Antes de começar (os dois):** página **Configuração**.
-- **Gabriel:** **Escolher…** o arquivo do professor (aparece quantos pacotes ele dá) e **Procurar Pluto** (acha o endereço e guarda). A potência do TX é sempre a **máxima**, como o professor pediu; não há o que ajustar.
+**O arquivo do professor (os dois):** página **Arquivo do professor**.
+- Arraste o arquivo para a caixa tracejada (ou clique nela e escolha no computador). Qualquer formato serve: o criptografado, um `.txt`, um `.bin`. O painel copia o arquivo para a pasta `arquivo_do_professor` do repositório e já o deixa escolhido; nada fica solto na área de trabalho.
+- A página mostra o tamanho, quantos pacotes de 128 bytes ele dá, como o TX vai ler (texto, binário ou payloads em hexadecimal do enunciado), o começo do arquivo e, para cada perfil, quanto tempo o arquivo inteiro leva no ar e quanto dele vai nos 60 s.
+- **Gabriel (TX):** é esse arquivo que o TRANSMITIR manda. As páginas das provas mostram no topo qual arquivo está escolhido.
+- **Heitor (RX):** coloque a **mesma cópia** no PC dele. Assim o resultado refaz o arquivo com o que chegou pelo ar e confere pedaço por pedaço ("IDÊNTICO AO ORIGINAL"), com o botão para baixar o arquivo recuperado.
+
+**Antes de começar:** página **Configuração**.
+- **Gabriel:** **Procurar Pluto** (acha o endereço e guarda). A potência do TX é sempre a **máxima**, como o professor pediu; não há o que ajustar.
 - **Heitor:** **Rodar diagnóstico** confere se o RTL está ligado.
 
 **Prova A (sala):** página **Prova A · velocidade**.
@@ -37,7 +43,8 @@ No canto de baixo do menu, marque **"Este PC é o": TX · Pluto** (Gabriel) ou *
 - **PASSA** ou **NÃO PASSA**;
 - os cartões com pacotes, bits úteis, goodput, PER, Eb/N0, C/N0, banda, offset, nível, posição, distância e perfil;
 - os gráficos de espectro e de pacotes por segundo;
-- a **mensagem recebida** (hexdump, tamanho e SHA-256, para comparar com o arquivo do professor) e o botão para baixar o arquivo remontado;
+- o **arquivo do professor recuperado**: quanto dele chegou igual ao original (em %), se o SHA-256 confere, o texto recebido (se for texto) e o botão para baixar o arquivo refeito com o nome original;
+- os **pacotes recebidos na ordem da sequência** (hexdump, tamanho e SHA-256);
 - a figura do relatório;
 - a lista de todos os ensaios, à esquerda.
 
@@ -95,7 +102,7 @@ O último comando tem de mostrar `bloco-31` ou um número maior.
 
 **Gabriel:**
 1. Ligue o Pluto no USB, com a antena na porta **TX**.
-2. Copie o arquivo do professor para a área de trabalho e anote o nome. Nos comandos abaixo ele aparece como `C:\Users\User\Desktop\ARQUIVO_DO_PROFESSOR`; troque pelo nome real (com a extensão, por exemplo `.enc`).
+2. Copie o arquivo do professor para a pasta `arquivo_do_professor` do repositório e anote o nome. Nos comandos abaixo ele aparece como `arquivo_do_professor\ARQUIVO_DO_PROFESSOR`; troque pelo nome real (com a extensão, por exemplo `.enc`).
 3. Abra o terminal e entre na pasta:
 ```powershell
 cd C:\Users\User\Documents\IFSC\SISTEMA_COMUNICACAO\Trabalho_SiSCOM\Sistema_comunicacao_projeto_radio_digital
@@ -121,7 +128,7 @@ O Gabriel fica na **mesa do professor** e o Heitor no **fundo da sala**.
 
 **Gabriel:**
 ```powershell
-.venv\Scripts\python scripts\prova_tx.py C:\Users\User\Desktop\ARQUIVO_DO_PROFESSOR --prova a --teste
+.venv\Scripts\python scripts\prova_tx.py arquivo_do_professor\ARQUIVO_DO_PROFESSOR --prova a --teste
 ```
 Espere cerca de 1 min. Quando aparecer `Sinal pronto; no ar em 10 s`, **grite "pronto!"**.
 
@@ -148,7 +155,7 @@ Troque `NOME_DO_PERFIL` pelo perfil anotado no passo 1, **o mesmo nos dois PCs**
 
 **Gabriel:**
 ```powershell
-.venv\Scripts\python scripts\prova_tx.py C:\Users\User\Desktop\ARQUIVO_DO_PROFESSOR --prova a --perfil NOME_DO_PERFIL --repetir
+.venv\Scripts\python scripts\prova_tx.py arquivo_do_professor\ARQUIVO_DO_PROFESSOR --prova a --perfil NOME_DO_PERFIL --repetir
 ```
 Quando aparecer `Sinal pronto; no ar em 10 s`, **grite "pronto!"**.
 
@@ -192,7 +199,7 @@ Ele grava 10 s e lista os canais mais limpos.
 
 **Gabriel:**
 ```powershell
-.venv\Scripts\python scripts\prova_tx.py C:\Users\User\Desktop\ARQUIVO_DO_PROFESSOR --prova b --repetir
+.venv\Scripts\python scripts\prova_tx.py arquivo_do_professor\ARQUIVO_DO_PROFESSOR --prova b --repetir
 ```
 Quando aparecer `Sinal pronto; no ar em 10 s`, **avise o Heitor** (por telefone ou mensagem, porque ele está longe).
 
@@ -217,7 +224,7 @@ Os mesmos passos da P1, trocando só o nome da posição.
 
 **Passo B, Gabriel:**
 ```powershell
-.venv\Scripts\python scripts\prova_tx.py C:\Users\User\Desktop\ARQUIVO_DO_PROFESSOR --prova b --repetir
+.venv\Scripts\python scripts\prova_tx.py arquivo_do_professor\ARQUIVO_DO_PROFESSOR --prova b --repetir
 ```
 Avise o Heitor no `Sinal pronto`.
 
@@ -243,7 +250,7 @@ Ele mostra a **maior distância validada** e grava `alcance.md` e `alcance.png` 
 |---|---|---|
 | `Open unlocked: -16` | Gabriel | tem outro TX rodando: feche os outros terminais e rode de novo |
 | `não foi possível abrir o RTL-SDR` ou `usb_open error -12` | Heitor | RTL desligado ou em outra porta USB: troque para a porta do Zadig |
-| `arquivo não encontrado` | Gabriel | o nome do arquivo está errado: confira na área de trabalho, com a extensão |
+| `arquivo não encontrado` | Gabriel | o nome do arquivo está errado: confira na pasta `arquivo_do_professor`, com a extensão |
 | `amostras saturadas` | Heitor | sinal forte demais: acrescente `--ganho-db 20` no comando do Heitor |
 | `0 pacotes` | os dois | confira se o `--prova` e o `--perfil` são iguais nos dois PCs e se o Heitor começou depois do "pronto!" |
 | A gravação começou antes do "pronto!" | Heitor | rode o comando do Heitor de novo; o Gabriel transmite de novo também |

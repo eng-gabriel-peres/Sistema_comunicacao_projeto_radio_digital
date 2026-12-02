@@ -291,3 +291,67 @@ body.papel-tx .so-rx, body.papel-rx .so-tx { display: none !important; }
 .resumo-prova .kpi b { font-size: 19px; }
 .instrucao { margin-top: 12px; padding: 14px 16px; border-radius: 12px; background: var(--laranja-suave); border: 1px solid var(--laranja); color: #fde68a; font-size: 15px; }
 .instrucao b { color: #fff7d6; }
+
+/* ---------- bloco 39: papel no início, arquivo do professor, conferência ---------- */
+.papeis { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+.papeis button {
+  display: flex; gap: 14px; align-items: flex-start; text-align: left; padding: 16px 18px; border-radius: 12px;
+  background: var(--superficie-2); border: 1px solid var(--linha); color: var(--texto); font: inherit; cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+.papeis button:hover { border-color: var(--linha-forte); }
+.papeis button b { display: block; font-size: 16px; }
+.papeis button small { color: var(--mudo); }
+.papeis button.ativo { border-color: var(--verde); background: var(--verde-suave); box-shadow: 0 0 0 1px var(--verde) inset, 0 8px 24px rgba(34, 197, 94, 0.15); }
+.papel-icone, .arquivo-icone, .soltar-icone {
+  display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; flex: none;
+  background: var(--superficie-3); color: var(--verde-claro);
+}
+.papeis button.ativo .papel-icone { background: linear-gradient(135deg, var(--verde), var(--verde-2)); color: #03130a; }
+
+.arquivo-atual {
+  display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-radius: var(--raio); cursor: pointer;
+  background: var(--superficie); border: 1px solid var(--linha); transition: border-color 0.15s;
+}
+.arquivo-atual:hover { border-color: var(--linha-forte); }
+.arquivo-atual > div { flex: 1; min-width: 0; }
+.arquivo-atual .rotulo { margin-bottom: 2px; }
+.arquivo-atual b { display: block; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.arquivo-atual small { color: var(--mudo); }
+.arquivo-atual.falta { border-color: rgba(239, 68, 68, 0.45); background: var(--vermelho-suave); }
+.arquivo-atual.falta .arquivo-icone { color: var(--vermelho); }
+.botao.mini { padding: 6px 12px; font-size: 12.5px; }
+
+.soltar {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center;
+  margin: 12px 0; padding: 30px 20px; min-height: 190px; border-radius: 12px; cursor: pointer;
+  border: 2px dashed var(--linha-forte); background: var(--superficie-2); transition: border-color 0.15s, background 0.15s;
+}
+.soltar:hover, body.arrastando .soltar { border-color: var(--verde); background: var(--verde-suave); }
+.soltar b { font-size: 16px; }
+.soltar small { color: var(--mudo); max-width: 360px; }
+.soltar-icone { width: 52px; height: 52px; border-radius: 14px; margin-bottom: 6px; }
+.soltar-icone svg { width: 24px; height: 24px; }
+.lista-arquivos { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; max-height: 280px; overflow-y: auto; }
+.arquivo-item {
+  display: block; width: 100%; text-align: left; padding: 10px 12px; border-radius: 10px; cursor: pointer; font: inherit;
+  background: var(--superficie-2); border: 1px solid var(--linha); color: var(--texto);
+}
+.arquivo-item:hover { border-color: var(--linha-forte); }
+.arquivo-item.ativo { border-color: var(--verde); background: var(--verde-suave); }
+.arquivo-item b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.arquivo-item small { color: var(--mudo); font-size: 12px; }
+.subtitulo { margin-top: 18px; font-size: 15px; }
+.aviso-texto { color: #fca5a5; }
+
+.conferencia-topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.conferencia-topo .mono, .conferencia-topo p { margin: 4px 0 0; }
+.conferencia.sim { border-color: rgba(34, 197, 94, 0.5); box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.25) inset; }
+.conferencia.parcial { border-color: rgba(245, 158, 11, 0.45); }
+.conferencia.vazia a { color: var(--verde-claro); cursor: pointer; text-decoration: underline; }
+.mensagem.texto { white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow-y: auto; font-family: var(--fonte); font-size: 13.5px; }
+.kpi b.pequeno { font-size: 14px; }
+
+@media (max-width: 900px) {
+  .papeis { grid-template-columns: 1fr; }
+}

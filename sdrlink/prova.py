@@ -6,6 +6,8 @@ entregar um arquivo criptografado para transmitir (25/11/2026). Feito no bloco 2
 - fatiar(): qualquer arquivo vira payloads de 128 bytes; o último é completado com zeros.
 - remontar(): os payloads recebidos, na ordem da sequência, voltam a formar o arquivo;
   os que faltam ficam com zeros e são listados.
+- recuperar(): com uma cópia do arquivo do professor no RX, os pacotes recebidos (de
+  qualquer volta do arquivo repetido) refazem o arquivo original, conferido pedaço a pedaço.
 - resumo_da_recepcao(): o que o RX sabe sozinho, sem o log do TX: pacotes únicos, buracos
   de sequência (perdas estimadas), goodput estimado na janela e o ritmo no tempo.
 - alcance(): os resumos de cada posição da prova B numa tabela por distância, com o
@@ -17,6 +19,7 @@ entregar um arquivo criptografado para transmitir (25/11/2026). Feito no bloco 2
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,7 +27,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from sdrlink.quadro import Pacote
-from sdrlink.transmissor import TAMANHO_PAYLOAD, ler_payloads
+from sdrlink.transmissor import TAMANHO_PAYLOAD
 
 GOODPUT_MIN_BPS = 10e3  # prova B, seção 8 do enunciado
 PER_MAX = 0.01
@@ -60,20 +63,34 @@ def fatiar(dados: bytes, tamanho: int = TAMANHO_PAYLOAD) -> list[bytes]:
     return [corpo[k : k + tamanho] for k in range(0, len(corpo), tamanho)]
 
 
+_LINHA_DE_PAYLOAD = re.compile(rf"[0-9a-fA-F]{{{2 * TAMANHO_PAYLOAD}}}")
+
+
+def e_payloads_em_hexa(dados: bytes) -> bool:
+    """Se o conteúdo está no formato do enunciado: só linhas de 128 bytes em hexadecimal."""
+    try:
+        linhas = [linha.strip() for linha in dados.decode("ascii").splitlines()]
+    except UnicodeDecodeError:
+        return False
+    linhas = [linha for linha in linhas if linha]
+    return bool(linhas) and all(_LINHA_DE_PAYLOAD.fullmatch(linha) for linha in linhas)
+
+
 def ler_arquivo(caminho: Path) -> tuple[list[bytes], str | None]:
     """Os payloads de qualquer arquivo e um aviso, se houver.
 
-    `.txt` é o formato do enunciado (um payload em hexadecimal por linha) e continua
-    estrito. Qualquer outra extensão (o arquivo criptografado do professor, um `.bin`) é
-    lida como bytes e fatiada em payloads de 128 bytes; se o tamanho não for múltiplo de
-    128, o último payload é completado com zeros e o aviso diz quantos.
+    Um `.txt` só no formato do enunciado (um payload de 128 bytes em hexadecimal por linha)
+    vira um payload por linha. Qualquer outro arquivo (o criptografado do professor, um
+    `.bin` ou um `.txt` de texto comum) é lido como bytes e fatiado em payloads de 128
+    bytes; se o tamanho não for múltiplo de 128, o último payload é completado com zeros e
+    o aviso diz quantos.
 
     Raises:
-        ValueError: arquivo vazio ou `.txt` fora do formato.
+        ValueError: arquivo vazio.
     """
-    if caminho.suffix == ".txt":
-        return ler_payloads(caminho), None
     dados = caminho.read_bytes()
+    if caminho.suffix.lower() == ".txt" and e_payloads_em_hexa(dados):
+        return [bytes.fromhex(linha) for linha in dados.decode("ascii").split()], None
     payloads = fatiar(dados)
     falta = len(payloads) * TAMANHO_PAYLOAD - len(dados)
     aviso = None
@@ -128,6 +145,63 @@ def remontar(pacotes: list[Pacote], n_pacotes: int | None = None) -> tuple[bytes
     faltando = [k for k in range(total) if k not in por_sequencia]
     dados = b"".join(por_sequencia.get(k, bytes(tamanho)) for k in range(total))
     return dados, faltando
+
+
+@dataclass(frozen=True)
+class Recuperacao:
+    """O arquivo do professor refeito com os pacotes que chegaram.
+
+    Attributes:
+        payloads: um por pedaço do original; o que não chegou fica com zeros.
+        pedacos: quantos payloads o original tem.
+        recebidos: pedaços que chegaram pelo menos uma vez.
+        iguais: pedaços que chegaram iguais ao original.
+    """
+
+    payloads: list[bytes]
+    pedacos: int
+    recebidos: int
+    iguais: int
+
+    @property
+    def identico(self) -> bool:
+        """Todos os pedaços chegaram e todos são iguais ao original."""
+        return self.iguais == self.recebidos == self.pedacos
+
+
+def aderencia(pacotes: list[Pacote], original: list[bytes]) -> int:
+    """Quantos pacotes recebidos são exatamente o pedaço do original na sua sequência.
+
+    O TX numera do 0 e repete o arquivo em ciclo, então a sequência s leva o pedaço
+    s mod N. Serve para achar, entre os arquivos da pasta, o que foi transmitido.
+    """
+    if not original:
+        return 0
+    n = len(original)
+    return sum(1 for p in pacotes if p.payload == original[p.sequencia % n])
+
+
+def recuperar(pacotes: list[Pacote], original: list[bytes]) -> Recuperacao:
+    """O original refeito com os pacotes recebidos, de qualquer volta do arquivo repetido.
+
+    Se um pedaço chegou mais de uma vez, vale a cópia igual ao original (uma volta pode
+    ter chegado certa e outra não). O original só serve para saber quantos pedaços são e
+    para conferir; o que é gravado é o que veio pelo ar.
+
+    Raises:
+        ValueError: original vazio.
+    """
+    if not original:
+        raise ValueError("original vazio")
+    n = len(original)
+    chegaram: dict[int, bytes] = {}
+    for p in pacotes:
+        k = p.sequencia % n
+        if k not in chegaram or p.payload == original[k]:
+            chegaram[k] = p.payload
+    iguais = sum(1 for k, payload in chegaram.items() if payload == original[k])
+    payloads = [chegaram.get(k, bytes(len(original[k]))) for k in range(n)]
+    return Recuperacao(payloads, n, len(chegaram), iguais)
 
 
 @dataclass(frozen=True)

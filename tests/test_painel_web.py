@@ -13,11 +13,13 @@ import urllib.request
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from urllib.parse import quote
 
 import numpy as np
 import pytest
 
-from sdrlink import config, painel
+from sdrlink import config, metricas, painel, prova
+from sdrlink.quadro import Pacote
 
 
 def test_espectro_resumido_acha_o_tom() -> None:
@@ -108,6 +110,7 @@ def _modulo_do_servidor() -> ModuleType:
 def servidor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     modulo = _modulo_do_servidor()
     monkeypatch.setattr(modulo, "PREFERENCIAS", tmp_path / "prefs.json")
+    monkeypatch.setattr(modulo, "PASTA_DO_PROFESSOR", tmp_path / "professor")
     srv = modulo.criar_servidor(0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield modulo, f"http://127.0.0.1:{srv.server_address[1]}"
@@ -160,6 +163,8 @@ def test_servidor_reprocessa_e_mostra_o_resultado(servidor: Any) -> None:
     try:
         arquivo = pasta / "prof.enc"
         arquivo.write_bytes(bytes(range(256)) * 20)
+        modulo.PASTA_DO_PROFESSOR.mkdir()
+        shutil.copy(arquivo, modulo.PASTA_DO_PROFESSOR / "prof.enc")  # a cópia do RX
         sinal = pasta / "ensaio.npy"
         tx = _rodar_transmitir(modulo, arquivo, sinal, pasta)
         assert tx.returncode == 0, tx.stderr
@@ -177,6 +182,12 @@ def test_servidor_reprocessa_e_mostra_o_resultado(servidor: Any) -> None:
             for e in json.loads(_get(base, "/api/ensaios")[1])["ensaios"]
         )
         assert _get(base, "/arquivo?c=" + r["figura"])[0] == 200
+        c = r["conferencia"]
+        assert c["original"] == "prof.enc" and c["pedacos"] == 40 and c["identico"]
+        assert c["percentual"] == 100 and c["sha256"] == c["sha256_original"]
+        assert c["arquivo"].endswith("_recuperado_prof.enc")
+        status, recuperado = _get(base, "/arquivo?c=" + c["arquivo"])
+        assert status == 200 and recuperado == arquivo.read_bytes()
     finally:
         shutil.rmtree(pasta, ignore_errors=True)
 
@@ -257,3 +268,145 @@ def test_servidor_recusa_simulacao_sem_arquivo(servidor: Any) -> None:
     status, posicoes = _get(base, "/api/posicoes?pasta=dados/prova/nao_existe")
     corpo = json.loads(posicoes)
     assert status == 200 and corpo["posicoes"] == [] and corpo["proxima"] == "P1"
+
+
+def test_nome_seguro_e_tipo_do_conteudo() -> None:
+    assert painel.nome_seguro("C:\\Users\\x\\Desktop\\prova final.enc") == "prova final.enc"
+    assert painel.nome_seguro("../../etc/passwd") == "passwd"
+    assert painel.nome_seguro(' a<b>:c"d|e?f*.txt. ') == "abcdef.txt"
+    for ruim in ("", "...", "pasta/", painel.LEIA_ME):
+        with pytest.raises(ValueError, match="inválido"):
+            painel.nome_seguro(ruim)
+    assert painel.texto_legivel("Olá\tprofessor\r\n".encode()) == "Olá\tprofessor\r\n"
+    assert painel.texto_legivel(bytes(range(256))) is None
+    assert painel.texto_legivel(b"") is None
+    assert painel.texto_legivel(b"texto" + b"\x01" * 5) is None  # metade não imprime
+    assert painel.tipo_do_conteudo("a.txt", bytes(128).hex().encode()).startswith("payloads")
+    assert painel.tipo_do_conteudo("a.bin", bytes(128).hex().encode()) == "texto"
+    assert painel.tipo_do_conteudo("a.txt", b"oi") == "texto"
+    assert painel.tipo_do_conteudo("a.enc", bytes(range(256))) == "binário"
+
+
+def test_tempos_por_perfil() -> None:
+    linhas = {t["perfil"]: t for t in painel.tempos_por_perfil(694)}
+    b = linhas["prova-b"]  # 694 pacotes cabem nos 60 s da prova B
+    assert b["envio_s"] == 60.0 and b["voltas_em_60_s"] == 1.0 and b["fracao_em_60_s"] == 1.0
+    assert b["goodput_kbps"] == 11.8 and b["nome"].startswith("DBPSK")
+    oito = linhas["prova-a-8psk"]
+    assert oito["goodput_kbps"] == 1778.8
+    assert oito["voltas_em_60_s"] == pytest.approx(150.2, abs=0.1)
+    assert all(t["fracao_em_60_s"] == 1.0 for t in painel.tempos_por_perfil(1))  # cabe inteiro
+    grande = {t["perfil"]: t for t in painel.tempos_por_perfil(6940)}["prova-b"]
+    assert grande["fracao_em_60_s"] == 0.1 and grande["envio_s"] == 600.0
+    with pytest.raises(ValueError, match="sem pacotes"):
+        painel.tempos_por_perfil(0)
+
+
+def test_pasta_do_professor(tmp_path: Path) -> None:
+    pasta = tmp_path / "professor"
+    assert painel.listar_arquivos_do_professor(pasta) == []
+    velho = painel.guardar_arquivo_do_professor(pasta, "velho.txt", "Olá, turma!\n".encode())
+    novo = painel.guardar_arquivo_do_professor(pasta, "C:/Desktop/prova.enc", bytes(range(256)) * 3)
+    os.utime(velho, (1_000_000, 1_000_000))
+    (pasta / painel.LEIA_ME).write_text("leia", encoding="utf-8")
+    (pasta / ".oculto").write_text("x", encoding="utf-8")
+    lista = painel.listar_arquivos_do_professor(pasta)
+    assert [a["nome"] for a in lista] == ["prova.enc", "velho.txt"]  # o mais novo primeiro
+    assert lista[0]["tamanho"] == 768 and lista[0]["pacotes"] == 6 and lista[1]["pacotes"] == 1
+    assert novo == pasta / "prova.enc"
+    with pytest.raises(ValueError, match="vazio"):
+        painel.guardar_arquivo_do_professor(pasta, "x.bin", b"")
+    texto = painel.descrever_arquivo(velho)
+    assert texto["tipo"] == "texto" and texto["texto"] == "Olá, turma!\n" and texto["hexa"] == []
+    assert texto["pacotes"] == 1 and texto["aviso"] and len(texto["tempos"]) == 4
+    binario = painel.descrever_arquivo(novo)
+    assert binario["tipo"] == "binário" and binario["texto"] is None
+    assert binario["hexa"][0].startswith("000000  00 01 02")
+    assert binario["aviso"] is None and len(binario["sha256"]) == 64
+
+
+def _saida_do_rx(caminho: Path, pacotes: list[Pacote]) -> Path:
+    caminho.write_text("".join(f"{p.sequencia}\t{p.payload.hex()}\n" for p in pacotes), "utf-8")
+    assert metricas.ler_pacotes(caminho) == pacotes
+    return caminho
+
+
+def test_conferir_recebido_acha_o_original_e_refaz(tmp_path: Path) -> None:
+    pasta = tmp_path / "professor"
+    texto = ("Mensagem secreta da prova de SisCom. " * 10).encode()  # 370 bytes: 3 pedaços
+    painel.guardar_arquivo_do_professor(pasta, "mensagem.txt", texto)
+    painel.guardar_arquivo_do_professor(pasta, "outro.bin", bytes(range(256)) * 4)
+    pedacos, _ = prova.ler_arquivo(pasta / "mensagem.txt")
+    # duas voltas do arquivo repetido; da primeira volta o pedaço 2 não chegou
+    recebidos = [Pacote(0, pedacos[0]), Pacote(1, pedacos[1]), Pacote(4, pedacos[1]),
+                 Pacote(5, pedacos[2]), Pacote(9, b"x" * 80)]  # fmt: skip
+    saida = _saida_do_rx(tmp_path / "prova_a_sala_saida.txt", recebidos)
+    c = painel.conferir_recebido(saida, pasta)
+    assert c is not None and c["original"] == "mensagem.txt" and c["identico"]
+    assert (c["pedacos"], c["recebidos"], c["iguais"], c["percentual"]) == (3, 3, 3, 100.0)
+    assert c["arquivo"] == tmp_path / "prova_a_sala_recuperado_mensagem.txt"
+    assert c["arquivo"].read_bytes() == texto  # sem os zeros do enchimento
+    assert c["texto"] == texto.decode() and c["sha256"] == c["sha256_original"]
+    faltando = _saida_do_rx(tmp_path / "b_saida.txt", recebidos[:2])
+    c = painel.conferir_recebido(faltando, pasta)
+    assert c is not None and not c["identico"] and c["percentual"] == pytest.approx(66.67)
+    assert c["sha256"] != c["sha256_original"]
+    estranho = _saida_do_rx(tmp_path / "c_saida.txt", [Pacote(0, b"z" * 128)])
+    assert painel.conferir_recebido(estranho, pasta) is None  # nada da pasta bate
+    assert painel.conferir_recebido(_saida_do_rx(tmp_path / "d_saida.txt", []), pasta) is None
+
+
+def test_conferir_recebido_no_formato_do_enunciado(tmp_path: Path) -> None:
+    pasta = tmp_path / "professor"
+    linhas = [bytes([k]) * 128 for k in range(3)]
+    conteudo = "".join(p.hex() + "\n" for p in linhas).encode()
+    painel.guardar_arquivo_do_professor(pasta, "payloads.txt", conteudo)
+    saida = _saida_do_rx(tmp_path / "e_saida.txt", [Pacote(k, p) for k, p in enumerate(linhas)])
+    c = painel.conferir_recebido(saida, pasta)
+    assert c is not None and c["identico"] and c["sha256"] == c["sha256_original"]
+    assert c["arquivo"].read_text(encoding="ascii").splitlines() == [p.hex() for p in linhas]
+
+
+def test_caminho_seguro_serve_o_recuperado(tmp_path: Path) -> None:
+    (tmp_path / "dados").mkdir()
+    (tmp_path / "dados" / "x_recuperado_prova.enc").write_bytes(b"c")
+    (tmp_path / "dados" / "prova.enc").write_bytes(b"c")
+    assert painel.caminho_seguro(tmp_path, "dados/x_recuperado_prova.enc").name.endswith(".enc")
+    with pytest.raises(PermissionError):
+        painel.caminho_seguro(tmp_path, "dados/prova.enc")
+
+
+def _enviar_arquivo(base: str, nome: str, dados: bytes) -> tuple[int, dict[str, Any]]:
+    pedido = urllib.request.Request(  # noqa: S310 (servidor local do teste)
+        base + "/api/receber_arquivo", data=dados, headers={"X-Nome": quote(nome)}
+    )
+    try:
+        with urllib.request.urlopen(pedido, timeout=60) as r:  # noqa: S310
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as erro:
+        return erro.code, json.loads(erro.read())
+
+
+def test_servidor_pasta_do_professor(servidor: Any) -> None:
+    modulo, base = servidor
+    vazio = json.loads(_get(base, "/api/arquivos")[1])
+    assert vazio["arquivos"] == [] and vazio["escolhido"] is None
+    status, erro = _post(base, "/api/simular", {"prova": "a"})
+    assert status == 400 and "arquivo do professor" in erro["erro"]
+    status, r = _enviar_arquivo(base, "Prova Final ção.enc", bytes(range(256)) * 2)
+    assert status == 200 and r["arquivo"] == str(modulo.PASTA_DO_PROFESSOR / "Prova Final ção.enc")
+    assert _enviar_arquivo(base, "nada.bin", b"")[0] == 400
+    assert _enviar_arquivo(base, "../", b"x")[0] == 400
+    _enviar_arquivo(base, "texto.txt", "Olá".encode())
+    d = json.loads(_get(base, "/api/arquivos")[1])
+    assert {a["nome"] for a in d["arquivos"]} == {"Prova Final ção.enc", "texto.txt"}
+    assert d["escolhido"]["nome"] == "texto.txt" and d["escolhido"]["tipo"] == "texto"
+    enc = str(modulo.PASTA_DO_PROFESSOR / "Prova Final ção.enc")
+    assert _post(base, "/api/usar_arquivo", {"caminho": enc}) == (200, {"arquivo": enc})
+    d = json.loads(_get(base, "/api/arquivos")[1])
+    assert d["escolhido"]["pacotes"] == 4 and d["escolhido"]["tipo"] == "binário"
+    assert _post(base, "/api/usar_arquivo", {"caminho": "nao.enc"})[0] == 400
+    # o escolhido sumiu: o painel passa a usar o mais novo da pasta
+    Path(enc).unlink()
+    assert json.loads(_get(base, "/api/arquivos")[1])["escolhido"]["nome"] == "texto.txt"
+    assert modulo.arquivo_escolhido() == modulo.PASTA_DO_PROFESSOR / "texto.txt"
