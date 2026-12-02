@@ -212,6 +212,17 @@ def _abrir(config: ConfigPluto) -> Any:
     ) from primeiro_erro
 
 
+def pluto_responde(uri: str) -> bool:
+    """True se o Pluto abre nesse endereço (o botão "Procurar Pluto" do painel)."""
+    import adi  # noqa: PLC0415 (só carrega a libiio quando há hardware)
+
+    try:
+        adi.Pluto(uri)
+    except Exception:  # qualquer falha da libiio quer dizer "não responde"
+        return False
+    return True
+
+
 def plutos_encontrados() -> list[str]:
     """Endereços dos Plutos ligados a este PC, pela busca da libiio; os de rede primeiro.
 
