@@ -5,7 +5,7 @@ ordem da entrega, com capa e sumário, e imprime em PDF pelo Edge (ou Chrome)
 em modo headless. Assim o PDF nunca diverge do que está versionado.
 
 Uso: python -m ferramentas.gerar_relatorio <entrega>
-    entregas: etapas-1-2, etapa-3, etapa-4, etapa-5, etapa-6, final, documentacao, defesa
+    entregas: etapas-1-2, etapa-3, etapa-4, etapa-5, etapa-6, final, documentacao
 
 Os blocos ```mermaid viram diagramas: o mermaid.js é baixado uma vez para
 ferramentas/.cache/ (fora do git), embutido no HTML e desenhado pelo navegador
@@ -206,24 +206,6 @@ ENTREGAS = {
             ("Imperfeições do hardware", "etapa6_imperfeicoes.md", None, None),
             ("8-PSK coerente na prova A", "etapa6_8psk.md", None, None),
             ("Roteiro da prova e ensaio geral", "roteiro_da_prova.md", None, None),
-        ),
-    ),
-    "defesa": Entrega(
-        "Guia da defesa",
-        "Guia_da_Defesa",
-        (
-            ("O projeto em uma frase", "guia_da_defesa.md", "## 1.", "## 2."),
-            ("Organograma: como o sistema funciona", "guia_da_defesa.md", "## 2.", "## 3."),
-            ("O quadro (pacote) e por que ele é assim", "guia_da_defesa.md", "## 3.", "## 4."),
-            ("As modulações e as contas da escolha", "guia_da_defesa.md", "## 4.", "## 5."),
-            ("O receptor, passo a passo", "guia_da_defesa.md", "## 5.", "## 6."),
-            ("Calibração e imperfeições do hardware", "guia_da_defesa.md", "## 6.", "## 7."),
-            ("As métricas e como medimos", "guia_da_defesa.md", "## 7.", "## 8."),
-            ("Problemas que enfrentamos", "guia_da_defesa.md", "## 8.", "## 9."),
-            ("Programação: perguntas de código", "guia_da_defesa.md", "## 9.", "## 10."),
-            ("Perguntas prováveis do professor", "guia_da_defesa.md", "## 10.", "## 11."),
-            ("Contas para ter na ponta da língua", "guia_da_defesa.md", "## 11.", "## 12."),
-            ("Onde está o detalhe de cada assunto", "guia_da_defesa.md", "## 12.", None),
         ),
     ),
 }
