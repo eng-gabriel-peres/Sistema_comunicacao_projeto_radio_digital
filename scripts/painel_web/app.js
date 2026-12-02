@@ -63,6 +63,7 @@ function ir(pagina) {
   if (pagina === "galeria") carregarGaleria();
   if (pagina === "alcance") carregarPosicoes();
   if (pagina === "calibracao") carregarCalibracao();
+  if (pagina === "prova-b") carregarProvaB(false);
 }
 function aplicarPapel(papel, salvar = true) {
   est.papel = papel;
@@ -84,7 +85,7 @@ function escolherPosicao(p) {
 function pedidoTx(prova, teste) {
   return {
     arquivo: $("#arquivo").value.trim(), prova, perfil: prova === "a" ? est.perfilA : "prova-b",
-    ganho_db: num($("#ganho-tx").value) ?? 0, uri: $("#uri").value.trim(), teste,
+    ganho_db: 0, uri: $("#uri").value.trim(), teste, // potência total, sempre
     deslocamento_hz: prova === "b" ? num($("#deslocamento-b").value) : null,
   };
 }
@@ -112,6 +113,16 @@ async function executar(nome, prova) {
   atualizarEstado();
 }
 
+async function simular(prova) {
+  const b = prova === "b";
+  await acao("/api/simular", {
+    arquivo: $("#arquivo").value.trim(), prova, perfil: b ? "prova-b" : est.perfilA,
+    ebn0_db: num($(`#sim-ebn0-${prova}`).value), duracao_s: num($(`#sim-duracao-${prova}`).value),
+    posicao: b ? $("#posicao-b").value.trim() : "sala", distancia_m: b ? num($("#distancia-b").value) : null,
+  });
+  atualizarEstado();
+}
+
 /* ---------- estado e faixa ---------- */
 const ROTULOS = {
   tx: {
@@ -132,6 +143,7 @@ const ROTULOS = {
   tom: { _: ["no-ar", "Tom de calibração no ar", "O RX pode calibrar agora"], concluido: ["sucesso", "Tom encerrado", ""] },
   calibracao: { _: ["info", "Calibrando o RTL", "Duas capturas do tom"], concluido: ["sucesso", "Calibração concluída", "Veja a correção medida"] },
   alcance: { _: ["info", "Gerando o relatório de alcance", ""], concluido: ["sucesso", "Relatório de alcance pronto", ""] },
+  simulado: { _: ["info", "Ensaio simulado (sem rádio)", "Gerando o sinal, passando pelo canal e decodificando"], concluido: ["sucesso", "Simulação concluída", "Veja em Resultados"] },
   ambiente: { _: ["info", "Diagnóstico do ambiente", ""], concluido: ["sucesso", "Diagnóstico concluído", "Veja em Registro"] },
 };
 function desenharFaixa(t) {
@@ -185,9 +197,12 @@ async function atualizarEstado() {
   desenharFaixa(t);
 }
 function aoTerminar(t) {
-  if (t.tipo === "rx" && t.relatorio) {
-    abrirResultado(t.relatorio);
-    ir("resultados");
+  if ((t.tipo === "rx" || t.tipo === "simulado") && t.relatorio) {
+    const teste = /\/teste_a_/.test(t.relatorio);
+    abrirResultado(t.relatorio, teste);
+    ir(teste ? "prova-a" : "resultados");
+    carregarEnsaios();
+    carregarProvaB();
   }
   if (t.tipo === "calibracao") carregarCalibracao(t.correcao_ppm);
   if (t.tipo === "alcance") carregarPosicoes(true);
@@ -239,6 +254,7 @@ async function carregarEnsaios() {
   desenharEnsaios();
   if (!est.aberto && r.ensaios.length) abrirResultado(r.ensaios[0].relatorio);
   desenharInicio();
+  desenharResumoA();
 }
 function desenharEnsaios() {
   const lista = est.ensaios.filter((e) => !est.filtro || e.prova === est.filtro);
@@ -250,14 +266,14 @@ function desenharEnsaios() {
       <small>Prova ${e.prova.toUpperCase()} · ${esc(e.perfil)}${e.posicao ? " · " + esc(e.posicao) : ""} · ${new Date(e.quando * 1000).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</small>
     </div>`).join("") || `<p class="mudo">Nenhum ensaio gravado.</p>`;
 }
-async function abrirResultado(relatorio) {
+async function abrirResultado(relatorio, aplicarRecomendacao = false) {
   est.aberto = relatorio;
   desenharEnsaios();
   $("#painel-resultado").innerHTML = `<div class="cartao vazio">Carregando o ensaio…</div>`;
   const r = await acao("/api/resultado?relatorio=" + encodeURIComponent(relatorio));
   if (!r) return;
   desenharResultado(r);
-  if (r.prova === "a" && /--perfil (\S+)/.test(r.recomendacao)) mostrarRecomendacao(r.recomendacao);
+  if (r.prova === "a" && /--perfil (\S+)/.test(r.recomendacao)) mostrarRecomendacao(r.recomendacao, aplicarRecomendacao);
 }
 function desenharResultado(r) {
   const c = r.cartoes;
@@ -288,12 +304,46 @@ function desenharResultado(r) {
   if (r.espectro) grafico($("#g-espectro"), r.espectro.f_khz, r.espectro.db, { marcas: r.limites_banda_khz, rotuloX: "kHz do centro" });
   grafico($("#g-pacotes"), r.por_segundo.map((_, i) => i), r.por_segundo, { barras: true, rotuloX: "segundos" });
 }
-function mostrarRecomendacao(texto) {
+const NOMES_PERFIL = { "prova-a-8psk": "8-PSK", "prova-a": "DQPSK", "prova-a-fec": "DQPSK + FEC" };
+function mostrarRecomendacao(texto, aplicar = false) {
   const m = /--perfil (\S+)/.exec(texto);
   $$("#perfis-a button").forEach((b) => b.classList.toggle("recomendado", m && b.dataset.perfil === m[1]));
   const el = $("#recomendacao-a");
-  el.textContent = "Último teste: " + texto;
+  if (aplicar && m) {
+    escolherPerfilA(m[1]);
+    acao("/api/preferencias", { perfil_a: m[1] });
+    el.innerHTML = `<div class="instrucao">Use <b>${NOMES_PERFIL[m[1]] || m[1]}</b> no ensaio que vale. ${est.papel === "rx" ? "Diga ao TX para escolher o mesmo perfil." : ""}<br><small>${esc(texto)}</small></div>`;
+  } else {
+    el.textContent = "Último teste: " + texto;
+  }
   el.classList.remove("escondido");
+}
+function desenharResumoA() {
+  const daSala = est.ensaios.filter((x) => x.prova === "a" && !x.nome.startsWith("teste_a"));
+  const passaram = daSala.filter((x) => x.passou).sort((x, y) => y.goodput_kbps - x.goodput_kbps);
+  const e = passaram[0] || daSala[0]; // o maior goodput que passou; senão, o último ensaio
+  if (!e) return;
+  const sim = e.nome.startsWith("simulado") ? ' <span class="selo-sim">SIMULAÇÃO</span>' : "";
+  $("#resumo-a").classList.remove("mudo");
+  $("#resumo-a").innerHTML = `
+    <div class="kpi ${e.passou ? "principal" : "ruim"}"><span>Veredito</span><b>${e.passou ? "PASSA" : "NÃO PASSA"}</b></div>
+    <div class="kpi principal"><span>Goodput</span><b>${e.goodput_kbps} kbit/s</b></div>
+    <div class="kpi"><span>PER</span><b>${e.per === null ? "-" : (100 * e.per).toFixed(3) + "%"}</b></div>
+    <div class="kpi"><span>Perfil</span><b>${esc(NOMES_PERFIL[e.perfil] || e.perfil)}</b></div>
+    <div class="kpi ensaio-link" data-relatorio="${esc(e.relatorio)}"><span>Ensaio${sim}</span><b class="pequeno">${esc(e.nome)}</b></div>`;
+}
+async function carregarProvaB(trocarPosicao = true) {
+  const r = await acao("/api/posicoes");
+  if (!r) return;
+  $("#maior-b").textContent = r.maior_distancia_m === null ? "-" : `${r.maior_distancia_m} m`;
+  $("#tabela-b").innerHTML = `<tr><th>Posição</th><th>Distância</th><th>Resultado</th><th>Goodput</th><th>PER</th><th>Pacotes</th><th>Eb/N0</th></tr>` +
+    (r.posicoes.map((p) => `<tr class="clicavel ensaio-link" data-relatorio="${esc(p.relatorio)}">
+      <td><b>${esc(p.nome)}</b></td><td class="num">${p.distancia_m === null ? "-" : p.distancia_m + " m"}</td>
+      <td><span class="pilula ${p.passou ? "sim" : "nao"}">${p.passou ? "PASSOU" : "não passou"}</span></td>
+      <td class="num">${p.goodput_kbps} kbit/s</td><td class="num">${p.per === null ? "-" : (100 * p.per).toFixed(2) + "%"}</td>
+      <td class="num">${p.pacotes ?? "-"}</td><td class="num">${p.ebn0_db === null ? "-" : p.ebn0_db.toFixed(1) + " dB"}</td></tr>`).join("") ||
+      `<tr><td colspan="7" class="mudo">Nenhuma posição gravada hoje.</td></tr>`);
+  if (trocarPosicao) escolherPosicao(r.proxima);
 }
 function desenharInicio() {
   const e = est.ensaios[0];
@@ -379,13 +429,14 @@ function ligar() {
   $$("#perfis-a button").forEach((b) => b.addEventListener("click", () => { escolherPerfilA(b.dataset.perfil); acao("/api/preferencias", { perfil_a: b.dataset.perfil }); }));
   $$("#posicoes-b button").forEach((b) => b.addEventListener("click", () => escolherPosicao(b.dataset.posicao)));
   $$("[data-acao]").forEach((b) => b.addEventListener("click", () => executar(b.dataset.acao, b.dataset.prova)));
+  $$("[data-simular]").forEach((b) => b.addEventListener("click", () => simular(b.dataset.simular)));
   $$("#filtro-prova button").forEach((b) => b.addEventListener("click", () => {
     est.filtro = b.dataset.filtro;
     $$("#filtro-prova button").forEach((x) => x.classList.toggle("ativo", x === b));
     desenharEnsaios();
   }));
   document.addEventListener("click", (ev) => {
-    const ensaio = ev.target.closest(".ensaio");
+    const ensaio = ev.target.closest(".ensaio, .ensaio-link");
     if (ensaio) { abrirResultado(ensaio.dataset.relatorio); if (est.pagina !== "resultados") ir("resultados"); }
     const img = ev.target.closest("img[data-legenda]");
     if (img) { const cx = $("#caixa-imagem"); $("img", cx).src = img.src; $("p", cx).textContent = img.dataset.legenda; cx.classList.remove("escondido"); }
@@ -404,7 +455,6 @@ function ligar() {
   $("#botao-arquivo").addEventListener("click", async () => { const r = await acao("/api/escolher_arquivo", {}); if (r && r.arquivo) { $("#arquivo").value = r.arquivo; infoArquivo(); } });
   $("#arquivo").addEventListener("change", () => { acao("/api/preferencias", { arquivo: $("#arquivo").value.trim() }); infoArquivo(); });
   $("#uri").addEventListener("change", () => acao("/api/preferencias", { uri: $("#uri").value.trim() }));
-  $("#ganho-tx").addEventListener("change", () => acao("/api/preferencias", { ganho_tx: num($("#ganho-tx").value) }));
   $("#botao-pluto").addEventListener("click", async () => {
     avisar("Procurando o Pluto…", true);
     const r = await acao("/api/plutos", {});
@@ -425,9 +475,9 @@ async function iniciar() {
   aplicarPapel(p.papel || "tx", false);
   escolherPerfilA(p.perfil_a || "prova-a");
   escolherPosicao("P1");
+  carregarProvaB();
   $("#arquivo").value = p.arquivo || "";
   $("#uri").value = p.uri || "";
-  if (p.ganho_tx !== undefined) $("#ganho-tx").value = p.ganho_tx;
   infoArquivo();
   ir("inicio");
   carregarEnsaios();

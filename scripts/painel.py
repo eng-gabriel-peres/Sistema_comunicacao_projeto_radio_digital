@@ -438,15 +438,38 @@ def rota_resultado(_: Manipulador, q: dict[str, Any]) -> dict[str, Any]:
 
 
 def rota_posicoes(_: Manipulador, q: dict[str, Any]) -> dict[str, Any]:
-    """As posições da prova B de uma pasta, com o resultado e a distância já dada."""
+    """As posições da prova B de uma pasta: números de cada uma, a maior distância e a próxima."""
     pasta = RAIZ / str(q.get("pasta") or painel.relativo(pasta_de_hoje(), RAIZ))
-    posicoes = painel.posicoes_da_pasta(pasta) if pasta.is_dir() else []
+    dados = painel.posicoes_detalhadas(pasta, RAIZ) if pasta.is_dir() else {
+        "posicoes": [], "maior_distancia_m": None,
+    }  # fmt: skip
     alcance = pasta / "alcance.png"
     return {
-        "pasta": painel.relativo(pasta, RAIZ) if pasta.exists() else str(q.get("pasta", "")),
-        "posicoes": [{"nome": n, "passou": p, "distancia_m": d} for n, p, d in posicoes],
+        **dados,
+        "pasta": painel.relativo(pasta, RAIZ),
+        "proxima": painel.proxima_posicao([p["nome"] for p in dados["posicoes"]]),
         "figura": painel.relativo(alcance, RAIZ) if alcance.is_file() else None,
-    }  # fmt: skip
+    }
+
+
+def rota_simular(_: Manipulador, d: dict[str, Any]) -> dict[str, Any]:
+    """Começa um ensaio simulado (sem rádio): o TX gera, o canal soma ruído, o RX decodifica."""
+    arquivo = Path(str(d.get("arquivo", "")))
+    if not arquivo.is_file():
+        raise ValueError("escolha o arquivo do professor primeiro (Configuração)")
+    prova_ = str(d["prova"])
+    perfil = str(d.get("perfil") or painel.PERFIL_PADRAO[prova_])
+    painel.PedidoRx(prova_, perfil, 0.0).argumentos()  # confere prova e perfil
+    duracao = _numero(d, "duracao_s") or (50.0 if prova_ == "b" else 10.0)
+    ebn0 = _numero(d, "ebn0_db") or 20.0
+    argumentos = [str(arquivo), "--prova", prova_, "--perfil", perfil, "--ebn0-db", f"{ebn0:g}"]
+    argumentos += ["--duracao-s", f"{duracao:g}"]
+    if _texto(d, "posicao"):
+        argumentos += ["--posicao", str(d["posicao"])]
+    if _numero(d, "distancia_m") is not None:
+        argumentos += ["--distancia-m", f"{_numero(d, 'distancia_m'):g}"]
+    ESTADO.iniciar("simulado", "ensaio_simulado.py", argumentos, 0.0)
+    return {"ok": True}
 
 
 def rota_alcance(_: Manipulador, d: dict[str, Any]) -> dict[str, Any]:
@@ -476,6 +499,7 @@ ROTAS_POST: dict[str, Rota] = {
     "/api/canal": rota_canal, "/api/tom": rota_tom, "/api/calibrar": rota_calibrar,
     "/api/aplicar_calibracao": rota_aplicar_calibracao, "/api/ambiente": rota_ambiente,
     "/api/parar": rota_parar, "/api/ao_vivo": rota_ao_vivo, "/api/alcance": rota_alcance,
+    "/api/simular": rota_simular,
 }  # fmt: skip
 
 

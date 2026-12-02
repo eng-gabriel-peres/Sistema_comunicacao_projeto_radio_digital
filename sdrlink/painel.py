@@ -467,3 +467,36 @@ def aplicar_correcao_ppm(arquivo: Path, ppm: int, nota: str) -> None:
     linhas[indice] = f"correcao_ppm = {ppm}  # {nota}"
     linhas.append(f"# Antes (trocada pelo painel): {anterior}")
     arquivo.write_text("\n".join(linhas) + "\n", encoding="utf-8", newline="\n")
+
+
+def posicoes_detalhadas(pasta: Path, raiz: Path) -> dict[str, Any]:
+    """As posições da prova B da pasta, com os números de cada uma e a maior distância validada.
+
+    É o que a página da prova B mostra enquanto a equipe se afasta: cada posição gravada,
+    se passou, e até onde o enlace já foi validado.
+    """
+    linhas = []
+    for arquivo in sorted(pasta.glob("*_resumo.json"), key=lambda c: c.stat().st_mtime)[
+        : prova.MAX_POSICOES
+    ]:
+        r = _ler_json(arquivo)
+        if r.get("prova") != "b":
+            continue
+        passou, _, _ = _veredito(r, None)
+        distancia = r.get("distancia_m")
+        relatorio = arquivo.with_name(arquivo.name.removesuffix("_resumo.json") + "_relatorio.md")
+        linhas.append({
+            "nome": str(r.get("posicao") or arquivo.name.removesuffix("_resumo.json")),
+            "passou": passou, "distancia_m": None if distancia is None else float(distancia),
+            "goodput_kbps": round(float(r.get("goodput_bps") or 0.0) / 1e3, 2),
+            "per": r.get("per"), "pacotes": r.get("pacotes_unicos"), "ebn0_db": r.get("ebn0_db"),
+            "relatorio": relativo(relatorio, raiz),
+        })  # fmt: skip
+    validadas = [p["distancia_m"] for p in linhas if p["passou"] and p["distancia_m"] is not None]
+    return {"posicoes": linhas, "maior_distancia_m": max(validadas, default=None)}
+
+
+def proxima_posicao(nomes: list[str]) -> str:
+    """O nome da próxima posição (P1, P2, P3...) depois das já gravadas."""
+    numeros = [int(n[1:]) for n in nomes if len(n) > 1 and n[0] in "Pp" and n[1:].isdigit()]
+    return f"P{max(numeros, default=0) + 1}"

@@ -199,3 +199,61 @@ def _esperar_fim(base: str) -> dict[str, Any]:
             return dict(tarefa)
         time.sleep(0.2)
     raise AssertionError("a tarefa não terminou em 2 minutos")
+
+
+def test_posicoes_detalhadas_e_proxima(tmp_path: Path) -> None:
+    pasta = tmp_path / "dados" / "prova" / "hoje"
+    pasta.mkdir(parents=True)
+    posicoes = [
+        ("P1", 40.0, 11_840.0, 0.0, 694),
+        ("P2", 90.0, 7_560.0, 0.36, 369),
+        ("P3", None, 11_800.0, 0.0, 690),
+    ]
+    for n, (nome, distancia, goodput, per, pacotes) in enumerate(posicoes):
+        r = {"prova": "b", "perfil": "prova-b", "posicao": nome, "distancia_m": distancia,
+             "goodput_bps": goodput, "per": per, "pacotes_unicos": pacotes,
+             "ebn0_db": 10.0}  # fmt: skip
+        arquivo = pasta / f"prova_b_{nome}_resumo.json"
+        arquivo.write_text(json.dumps(r), encoding="utf-8")
+        os.utime(arquivo, (1_000_000 + n, 1_000_000 + n))  # a ordem em que foram gravadas
+    d = painel.posicoes_detalhadas(pasta, tmp_path)
+    assert [p["nome"] for p in d["posicoes"]] == ["P1", "P2", "P3"]
+    assert [p["passou"] for p in d["posicoes"]] == [True, False, True]
+    assert d["maior_distancia_m"] == 40.0  # P3 passou, mas ainda não tem distância
+    assert d["posicoes"][0]["relatorio"] == "dados/prova/hoje/prova_b_P1_relatorio.md"
+    assert painel.proxima_posicao(["P1", "P2", "P3"]) == "P4"
+    assert painel.proxima_posicao(["sala", "p7"]) == "P8"
+    assert painel.proxima_posicao([]) == "P1"
+
+
+def test_canal_simulado_tem_o_ebn0_pedido() -> None:
+    caminho = config.RAIZ / "scripts" / "ensaio_simulado.py"
+    spec = importlib.util.spec_from_file_location("script_ensaio_simulado", caminho)
+    assert spec is not None and spec.loader is not None
+    sim = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sim)
+    perfil = config.perfil("prova-a")
+    rng = np.random.default_rng(5)
+    limpo = (rng.standard_normal(3 * sim.BLOCO_DO_CANAL // 2) + 1j * rng.standard_normal(
+        3 * sim.BLOCO_DO_CANAL // 2)) / np.sqrt(2)  # fmt: skip
+    saida = sim.canal_do_ensaio(limpo, perfil, 10.0)
+    silencio = int(sim.SILENCIO_S * perfil.taxa_sps)
+    assert len(saida) == len(limpo) + 2 * silencio and saida.dtype == np.complex64
+    ruido = float(np.mean(np.abs(saida[: silencio - 10]) ** 2))
+    n0_esperado = 1.0 * (perfil.taxa_sps / perfil.taxa_bits) / 10  # potência 1, Eb/N0 de 10 dB
+    assert ruido == pytest.approx(n0_esperado, rel=0.02)
+    # o offset continua de um bloco para o outro: a fase não pula na emenda dos blocos
+    k = np.arange(sim.BLOCO_DO_CANAL - 2000, sim.BLOCO_DO_CANAL + 2000)
+    giro = np.exp(2j * np.pi * sim.OFFSET_HZ * k / perfil.taxa_sps)
+    residuo = saida[k] * np.conj(limpo[k - silencio] * giro)
+    antes, depois = np.angle(residuo[:2000].mean()), np.angle(residuo[2000:].mean())
+    assert antes == pytest.approx(0.0, abs=0.05) and depois == pytest.approx(0.0, abs=0.05)
+
+
+def test_servidor_recusa_simulacao_sem_arquivo(servidor: Any) -> None:
+    _, base = servidor
+    status, erro = _post(base, "/api/simular", {"prova": "b", "arquivo": "nao_existe.enc"})
+    assert status == 400 and "arquivo do professor" in erro["erro"]
+    status, posicoes = _get(base, "/api/posicoes?pasta=dados/prova/nao_existe")
+    corpo = json.loads(posicoes)
+    assert status == 200 and corpo["posicoes"] == [] and corpo["proxima"] == "P1"
