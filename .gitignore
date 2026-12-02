@@ -49,3 +49,6 @@ saidas/
 
 # HTML intermediário do relatório (o PDF entra no git)
 entregas/*.html
+
+# mermaid.js baixado pelo gerar_relatorio
+ferramentas/.cache/

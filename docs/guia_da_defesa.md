@@ -29,7 +29,7 @@ Um **enlace de rádio digital de um sentido**: o **ADALM-Pluto** transmite, o **
 ### 2.1 Visão geral (do arquivo do professor até o relatório)
 
 ```mermaid
-flowchart LR
+flowchart TB
     A[Arquivo do professor<br/>qualquer tipo e tamanho] --> B[prova_tx.py<br/>fatia em payloads<br/>de 128 bytes]
     B --> C[transmitir.py<br/>quadro v3 + FEC opcional<br/>+ modulação + pulso RRC]
     C --> D[ADALM-Pluto<br/>919,5 MHz + deslocamento<br/>2,048 MS/s]

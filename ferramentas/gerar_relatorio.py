@@ -5,7 +5,11 @@ ordem da entrega, com capa e sumário, e imprime em PDF pelo Edge (ou Chrome)
 em modo headless. Assim o PDF nunca diverge do que está versionado.
 
 Uso: python -m ferramentas.gerar_relatorio <entrega>
-    entregas: etapas-1-2, etapa-3, etapa-4, etapa-5, etapa-6, final
+    entregas: etapas-1-2, etapa-3, etapa-4, etapa-5, etapa-6, final, defesa
+
+Os blocos ```mermaid viram diagramas: o mermaid.js é baixado uma vez para
+ferramentas/.cache/ (fora do git), embutido no HTML e desenhado pelo navegador
+antes da impressão.
 """
 
 from __future__ import annotations
@@ -14,6 +18,9 @@ import html
 import re
 import subprocess
 import sys
+import tempfile
+import time
+import urllib.request
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -28,6 +35,12 @@ NAVEGADORES = (
     Path("C:/Program Files/Google/Chrome/Application/chrome.exe"),
 )
 TEMPO_MAX_IMPRESSAO_S = 120
+ESPERA_PDF_S = 1.0
+TEMPO_DESENHO_MS = 20000  # tempo virtual para o mermaid desenhar antes de imprimir
+MERMAID_URL = "https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"
+MERMAID_CACHE = RAIZ / "ferramentas" / ".cache" / "mermaid-10.9.1.min.js"
+BLOCO_MERMAID = re.compile(r"```mermaid\n(.*?)```", re.DOTALL)
+TITULO_NUMERADO = re.compile(r"\A## \d+\. [^\n]*\n")  # o título da parte já numera a seção
 
 # Parte: (título, arquivo em docs/, título de seção onde começa, título onde termina)
 Parte = tuple[str, str, str | None, str | None]
@@ -182,6 +195,24 @@ ENTREGAS = {
             ("Anexo A: registro de uso de IA", "registro_ia.md", "## Etapas 6 e 7", None),
         ),
     ),
+    "defesa": Entrega(
+        "Guia da defesa",
+        "Guia_da_Defesa",
+        (
+            ("O projeto em uma frase", "guia_da_defesa.md", "## 1.", "## 2."),
+            ("Organograma: como o sistema funciona", "guia_da_defesa.md", "## 2.", "## 3."),
+            ("O quadro (pacote) e por que ele é assim", "guia_da_defesa.md", "## 3.", "## 4."),
+            ("As modulações e as contas da escolha", "guia_da_defesa.md", "## 4.", "## 5."),
+            ("O receptor, passo a passo", "guia_da_defesa.md", "## 5.", "## 6."),
+            ("Calibração e imperfeições do hardware", "guia_da_defesa.md", "## 6.", "## 7."),
+            ("As métricas e como medimos", "guia_da_defesa.md", "## 7.", "## 8."),
+            ("Problemas que enfrentamos", "guia_da_defesa.md", "## 8.", "## 9."),
+            ("Programação: perguntas de código", "guia_da_defesa.md", "## 9.", "## 10."),
+            ("Perguntas prováveis do professor", "guia_da_defesa.md", "## 10.", "## 11."),
+            ("Contas para ter na ponta da língua", "guia_da_defesa.md", "## 11.", "## 12."),
+            ("Onde está o detalhe de cada assunto", "guia_da_defesa.md", "## 12.", None),
+        ),
+    ),
 }
 
 IMAGEM = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
@@ -194,6 +225,7 @@ h1 { font-size: 17pt; color: #1f3b63; border-bottom: 2px solid #1f3b63; padding-
 h1.parte { page-break-before: always; }
 h2 { font-size: 13pt; color: #1f3b63; margin-top: 18px; }
 h3 { font-size: 11pt; }
+h2, h3 { page-break-after: avoid; break-after: avoid; }
 table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 8.5pt; }
 th, td { border: 1px solid #b8c2cc; padding: 3px 5px; vertical-align: top; }
 th { background: #e8eef5; }
@@ -209,6 +241,8 @@ blockquote { border-left: 4px solid #1f3b63; margin: 8px 0; padding: 4px 10px;
 .capa h1 { border: none; font-size: 22pt; }
 .capa p { font-size: 12pt; margin: 6px; }
 .sumario li { margin: 4px 0; font-size: 11pt; }
+.mermaid { text-align: center; margin: 10px 0; page-break-inside: avoid; }
+.mermaid svg { max-width: 100% !important; max-height: 215mm; width: auto; height: auto; }
 """
 
 
@@ -302,6 +336,30 @@ def normalizar_listas(texto: str) -> str:
     return "\n".join(saida)
 
 
+def diagramas_mermaid(texto: str) -> str:
+    """Troca cada bloco ```mermaid por um <div class="mermaid"> que o navegador desenha.
+
+    O conteúdo vai escapado: o mermaid lê o texto do div, e o "<br/>" e o "-->" dos
+    diagramas não podem virar HTML.
+    """
+    return BLOCO_MERMAID.sub(
+        lambda m: f'\n<div class="mermaid">{html.escape(m.group(1))}</div>\n', texto
+    )
+
+
+def script_mermaid() -> str:
+    """O mermaid.js embutido (baixado uma vez para ferramentas/.cache/)."""
+    if not MERMAID_CACHE.is_file():
+        MERMAID_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen(MERMAID_URL, timeout=60) as resposta:  # URL fixa do jsdelivr
+            MERMAID_CACHE.write_bytes(resposta.read())
+    codigo = MERMAID_CACHE.read_text(encoding="utf-8")
+    return (
+        f"<script>{codigo}</script><script>mermaid.initialize("
+        "{startOnLoad: true, theme: 'neutral', flowchart: {useMaxWidth: true}});</script>"
+    )
+
+
 def montar_html(entrega: Entrega) -> str:
     """Junta capa, sumário e as partes num documento HTML só."""
     conversor = markdown.Markdown(extensions=["tables", "fenced_code", "sane_lists"])
@@ -310,14 +368,17 @@ def montar_html(entrega: Entrega) -> str:
         caminho = DOCS / arquivo
         texto = trecho(caminho.read_text(encoding="utf-8"), inicio, fim)
         texto = re.sub(r"\A# [^\n]*\n", "", texto)  # o título da parte substitui o do documento
-        texto = normalizar_listas(texto)
+        texto = TITULO_NUMERADO.sub("", texto)
+        texto = diagramas_mermaid(normalizar_listas(texto))
         texto = ajustar_referencias(texto, caminho.parent)
         corpo.append(f'<h1 class="parte">{n}. {html.escape(titulo)}</h1>')
         corpo.append(conversor.reset().convert(texto))
+    paginas = "".join(corpo)
+    script = script_mermaid() if 'class="mermaid"' in paginas else ""
     return (
         '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">'
         f"<title>{html.escape(entrega.titulo)}</title><style>{CSS}</style></head>"
-        f"<body>{''.join(corpo)}</body></html>"
+        f"<body>{paginas}{script}</body></html>"
     )
 
 
@@ -338,12 +399,30 @@ def imprimir_pdf(pagina: Path, saida: Path) -> None:
         "--disable-gpu",
         "--no-pdf-header-footer",
         "--allow-file-access-from-files",
+        f"--virtual-time-budget={TEMPO_DESENHO_MS}",  # os diagramas desenham antes da impressão
+        # perfil próprio: com o Edge já aberto, a chamada ia para ele e nada era impresso
+        f"--user-data-dir={Path(tempfile.gettempdir()) / 'sdrlink_pdf'}",
         f"--print-to-pdf={saida}",
         pagina.as_uri(),
     ]
     subprocess.run(comando, check=False, timeout=TEMPO_MAX_IMPRESSAO_S, capture_output=True)
-    if not saida.is_file() or saida.stat().st_size == 0:
+    if not _esperar_arquivo(saida):
         raise RuntimeError(f"o navegador não gerou o PDF: {saida}")
+
+
+def _esperar_arquivo(saida: Path) -> bool:
+    """Espera o PDF aparecer e parar de crescer.
+
+    O Edge de dezembro de 2026 devolve o controle na hora e escreve o PDF depois.
+    """
+    tamanho_anterior = -1
+    for _ in range(int(TEMPO_MAX_IMPRESSAO_S / ESPERA_PDF_S)):
+        tamanho = saida.stat().st_size if saida.is_file() else 0
+        if tamanho > 0 and tamanho == tamanho_anterior:
+            return True
+        tamanho_anterior = tamanho
+        time.sleep(ESPERA_PDF_S)
+    return False
 
 
 def main() -> int:
