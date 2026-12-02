@@ -310,3 +310,43 @@ def test_pre_gerar_entrega_ao_pluto_os_mesmos_blocos_ja_prontos(pre_gerar: bool)
     assert len(blocos) == len(referencia)
     assert all(np.array_equal(a, b) for a, b in zip(blocos, referencia, strict=True))
     assert len(log) == transmissor.pacotes_que_cabem(config, 0.05)
+
+
+class _PlutoSoNaFabrica(_PlutoFalso):
+    """Só responde no endereço de fábrica, como o Pluto ligado em 02/12."""
+
+    def __init__(self, uri: str) -> None:
+        if uri != pluto_tx.URI_FABRICA:
+            raise OSError("No device found")
+        super().__init__(uri)
+
+
+def test_abre_o_pluto_que_estiver_ligado_se_o_padrao_nao_responde(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _PlutoFalso.instancias = []
+    monkeypatch.setitem(sys.modules, "adi", types.SimpleNamespace(Pluto=_PlutoSoNaFabrica))
+    monkeypatch.setattr(pluto_tx, "plutos_encontrados", lambda: ["usb:2.4.5", pluto_tx.URI_FABRICA])
+    with pytest.warns(RuntimeWarning, match="usando o encontrado em ip:192.168.2.1"):
+        sdr = pluto_tx._abrir(pluto_tx.ConfigPluto(919.5e6))
+    assert sdr.uri == pluto_tx.URI_FABRICA
+
+
+def test_sem_pluto_nenhum_a_mensagem_diz_onde_tentou(monkeypatch: pytest.MonkeyPatch) -> None:
+    def nenhum(uri: str) -> None:
+        raise OSError("No device found")
+
+    monkeypatch.setitem(sys.modules, "adi", types.SimpleNamespace(Pluto=nenhum))
+    monkeypatch.setattr(pluto_tx, "plutos_encontrados", lambda: [pluto_tx.URI_FABRICA])
+    with pytest.raises(RuntimeError, match=r"tentei ip:192\.168\.2\.22, ip:192\.168\.2\.1"):
+        pluto_tx._abrir(pluto_tx.ConfigPluto(919.5e6))
+
+
+def test_plutos_encontrados_poe_os_de_rede_primeiro(monkeypatch: pytest.MonkeyPatch) -> None:
+    busca = {
+        "usb:2.4.5": "0456:b673 (Analog Devices Inc. PlutoSDR (ADALM-PLUTO))",
+        "ip:plutoRX.local": "192.168.2.1 (Analog Devices PlutoSDR Rev.C)",
+        "usb:1.1.1": "outro aparelho",
+    }
+    monkeypatch.setitem(sys.modules, "iio", types.SimpleNamespace(scan_contexts=lambda: busca))
+    assert pluto_tx.plutos_encontrados() == [pluto_tx.URI_FABRICA, "ip:plutoRX.local", "usb:2.4.5"]

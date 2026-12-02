@@ -15,6 +15,7 @@ Diferenças em relação ao tx_test.py da referência:
 from __future__ import annotations
 
 import time
+import warnings
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from fractions import Fraction
@@ -24,6 +25,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 URI_PADRAO = "ip:192.168.2.22"  # IP do Pluto usado nos scripts da referência
+URI_FABRICA = "ip:192.168.2.1"  # endereço de fábrica de todo Pluto
 LO_MIN_HZ = 70e6  # faixa do AD9364 (Pluto Rev.C)
 LO_MAX_HZ = 6e9
 TAXA_MIN_SPS = 521e3
@@ -190,8 +192,43 @@ def _abrir(config: ConfigPluto) -> Any:
 
     try:
         return adi.Pluto(config.uri)
-    except Exception as erro:
-        raise RuntimeError(f"não foi possível abrir o Pluto em {config.uri}: {erro}") from erro
+    except Exception as erro:  # o Pluto ligado pode ser outro, com outro endereço
+        primeiro_erro = erro
+    tentados = [config.uri]
+    for uri in plutos_encontrados():
+        if uri in tentados:
+            continue
+        tentados.append(uri)
+        try:
+            sdr = adi.Pluto(uri)
+        except Exception:  # noqa: S112 (tenta o próximo endereço)
+            continue
+        aviso = f"o Pluto não respondeu em {config.uri}; usando o encontrado em {uri}"
+        warnings.warn(aviso, RuntimeWarning, stacklevel=2)
+        return sdr
+    raise RuntimeError(
+        f"não foi possível abrir o Pluto (tentei {', '.join(tentados)}): {primeiro_erro}. "
+        "Confira o cabo USB e se o Pluto terminou de ligar (cerca de 30 s)."
+    ) from primeiro_erro
+
+
+def plutos_encontrados() -> list[str]:
+    """Endereços dos Plutos ligados a este PC, pela busca da libiio; os de rede primeiro.
+
+    Em 02/12 o Pluto ligado era outro (192.168.2.1, o endereço de fábrica) e o TX só
+    tentava o 192.168.2.22 do Pluto da bancada. O endereço de fábrica entra sempre.
+    """
+    candidatos = [URI_FABRICA]
+    try:
+        import iio  # noqa: PLC0415 (só carrega a libiio quando há hardware)
+
+        contextos = iio.scan_contexts()
+    except Exception:  # sem libiio ou sem permissão de busca: fica o endereço de fábrica
+        contextos = {}
+    for uri, descricao in contextos.items():
+        if "pluto" in str(descricao).lower() and uri not in candidatos:
+            candidatos.append(uri)
+    return sorted(candidatos, key=lambda u: not u.startswith("ip:"))
 
 
 def transmitir_fluxo(
