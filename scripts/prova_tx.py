@@ -46,6 +46,7 @@ def _argumentos() -> argparse.Namespace:
     p.add_argument("--deslocamento-hz", type=float, default=None, help="do escolher_canal.py")
     p.add_argument("--repetir", action="store_true", help="repete o arquivo até encher a janela")
     p.add_argument("--pasta", type=Path, default=None, help="padrão: dados/prova/<data>")
+    p.add_argument("--uri", default=None, help="endereço do Pluto (padrão: acha sozinho)")
     args = p.parse_args()
     if not args.arquivo.exists():
         p.error(f"arquivo não encontrado: {args.arquivo}")
@@ -71,6 +72,8 @@ def main() -> int:
         comando += ["--deslocamento-hz", str(args.deslocamento_hz)]
     if args.repetir:
         comando.append("--repetir")
+    if args.uri is not None:
+        comando += ["--uri", args.uri]
     print(f"Prova {args.prova.upper()}: {perfil}, TX {args.ganho_db:g} dB, {args.duracao_s:g} s")
     print("Gerando o sinal (cerca de 1 min). Grave no RX só no aviso de pronto.", flush=True)
     return subprocess.run(comando, check=False).returncode  # noqa: S603 (só o script do projeto)
