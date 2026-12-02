@@ -41,12 +41,15 @@ Na página **Início**, clique em **TX · transmissão** (Gabriel) ou **RX · re
 
 **Resultados (o que mostrar ao professor):**
 - **PASSA** ou **NÃO PASSA**;
+- o **diagnóstico**: quando não passa, o painel diz o motivo provável e o que fazer (sinal fraco para o perfil, RTL saturado, offset no limite, gravação que começou atrasada, perfil ou deslocamento diferente nos dois PCs, sinal que caiu no meio). Embaixo, a lista de verificações (verde, laranja ou vermelho) e a comparação com o último ensaio que passou no mesmo perfil ("o sinal chegou 5 dB mais fraco", "o ganho mudou");
 - os cartões com pacotes, bits úteis, goodput, PER, Eb/N0, C/N0, banda, offset, nível, posição, distância e perfil;
 - os gráficos de espectro e de pacotes por segundo;
 - o **arquivo do professor recuperado**: quanto dele chegou igual ao original (em %), se o SHA-256 confere, o texto recebido (se for texto) e o botão para baixar o arquivo refeito com o nome original;
 - os **pacotes recebidos na ordem da sequência** (hexdump, tamanho e SHA-256);
 - a figura do relatório;
 - a lista de todos os ensaios, à esquerda.
+
+**O que está acontecendo:** nas páginas das provas, o cartão com as últimas linhas do log, ao vivo e coloridas (verde é passo bom, laranja é aviso, vermelho é erro). Quando aparece um erro conhecido, o painel explica com o que fazer: "Pluto não encontrado: confira o cabo USB...", "RTL-SDR não abriu: feche o SDR#...". A faixa do topo mostra a mesma explicação. Sem Pluto, o TX avisa antes de dizer PRONTO, então o RX nunca grava à toa.
 
 **Outras páginas:**
 - **Espectro ao vivo:** o sinal chegando e o nível do RTL. Os botões de gravar desligam o espectro sozinhos.

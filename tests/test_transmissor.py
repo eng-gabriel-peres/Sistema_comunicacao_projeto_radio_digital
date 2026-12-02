@@ -332,6 +332,40 @@ def test_abre_o_pluto_que_estiver_ligado_se_o_padrao_nao_responde(
     assert sdr.uri == pluto_tx.URI_FABRICA
 
 
+def test_conferir_acha_o_pluto_antes_do_pronto(monkeypatch: pytest.MonkeyPatch) -> None:
+    _PlutoFalso.instancias = []
+    monkeypatch.setitem(sys.modules, "adi", types.SimpleNamespace(Pluto=_PlutoSoNaFabrica))
+    monkeypatch.setattr(pluto_tx, "plutos_encontrados", lambda: [pluto_tx.URI_FABRICA])
+    pedido = pluto_tx.ConfigPluto(919.5e6, ganho_db=0.0)
+    with pytest.warns(RuntimeWarning):
+        achado = pluto_tx.conferir(pedido)
+    assert achado == pluto_tx.ConfigPluto(919.5e6, ganho_db=0.0, uri=pluto_tx.URI_FABRICA)
+
+
+def test_transmitir_sem_pluto_nao_anuncia_pronto(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """02/12: sem Pluto, o TX dizia PRONTO e NO AR antes de falhar; agora falha antes."""
+
+    def nenhum(uri: str) -> None:
+        raise OSError("No device found")
+
+    monkeypatch.setitem(sys.modules, "adi", types.SimpleNamespace(Pluto=nenhum))
+    monkeypatch.setattr(pluto_tx, "plutos_encontrados", lambda: [])
+    arquivo = tmp_path / "prof.enc"
+    arquivo.write_bytes(bytes(range(256)))
+    caminho = Path(__file__).resolve().parents[1] / "scripts" / "transmitir.py"
+    spec = importlib.util.spec_from_file_location("script_transmitir_sem_pluto", caminho)
+    assert spec is not None and spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    monkeypatch.setattr(sys, "argv", ["transmitir.py", str(arquivo), "--perfil", "prova-a",
+                                      "--duracao-s", "0.05", "--pasta", str(tmp_path)])  # fmt: skip
+    with pytest.raises(RuntimeError, match="não foi possível abrir o Pluto"):
+        script.main()
+    assert "Sinal pronto" not in capsys.readouterr().out
+
+
 def test_sem_pluto_nenhum_a_mensagem_diz_onde_tentou(monkeypatch: pytest.MonkeyPatch) -> None:
     def nenhum(uri: str) -> None:
         raise OSError("No device found")

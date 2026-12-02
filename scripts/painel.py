@@ -33,7 +33,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import numpy as np
 
-from sdrlink import config, painel
+from sdrlink import config, diagnostico, painel
 from sdrlink.registro import versao_do_codigo
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -42,6 +42,7 @@ PASTA_DO_PROFESSOR = RAIZ / painel.PASTA_DO_PROFESSOR
 PREFERENCIAS = Path.home() / ".sdrlink_painel.json"
 PORTA_PADRAO = 8765
 MAX_LINHAS = 4000
+MAX_PROBLEMAS = 20
 ESPERA_RTL_S = 1.5  # o espectro ao vivo termina a captura e solta o RTL
 QUADROS_AO_VIVO_MAX = 1_000_000  # o laço do espectro ao vivo sempre termina
 TOM_PADRAO_HZ = 919.75e6
@@ -84,6 +85,7 @@ class Tarefa:
         self.relatorio: Path | None = None
         self.correcao_ppm: int | None = None
         self.codigo: int | None = None
+        self.problemas: list[dict[str, Any]] = []
         ambiente = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1",
                     "PYTHONPATH": str(RAIZ)}  # fmt: skip
         self.processo = subprocess.Popen(  # noqa: S603 (só os scripts do projeto)
@@ -114,6 +116,10 @@ class Tarefa:
     def _linha(self, linha: str) -> None:
         self.linhas.append(linha)
         del self.linhas[:-MAX_LINHAS]
+        explicacao = diagnostico.explicar_linha(linha)
+        vistos = {p["titulo"] for p in self.problemas}
+        if explicacao is not None and explicacao["titulo"] not in vistos:
+            self.problemas = [*self.problemas, explicacao][-MAX_PROBLEMAS:]
         agora = time.time()
         etapa = painel.etapa_do_tx(linha) if self.tipo == "tx" else painel.etapa_do_rx(linha)
         if etapa == "pronto":
@@ -143,10 +149,12 @@ class Tarefa:
         """O estado para a página: só as linhas a partir de `desde`."""
         falta = None if self.fim_previsto is None else max(0.0, self.fim_previsto - time.time())
         return {
-            "tipo": self.tipo, "script": self.script, "etapa": self.etapa,
+            "id": self.inicio, "tipo": self.tipo, "script": self.script, "etapa": self.etapa,
             "rodando": self.rodando, "codigo": self.codigo, "falta_s": falta,
             "duracao_s": self.duracao_s, "decorrido_s": time.time() - self.inicio,
             "linhas": self.linhas[desde:], "total_linhas": len(self.linhas),
+            "tons": [diagnostico.tom_da_linha(linha) for linha in self.linhas[desde:]],
+            "problemas": self.problemas,
             "relatorio": None if self.relatorio is None else painel.relativo(self.relatorio, RAIZ),
             "correcao_ppm": self.correcao_ppm,
         }  # fmt: skip
@@ -474,6 +482,7 @@ def rota_resultado(_: Manipulador, q: dict[str, Any]) -> dict[str, Any]:
         f, db = painel.espectro_da_captura(resultado.captura, perfil.taxa_sps)
         saida["espectro"] = {"f_khz": f, "db": db}
     saida["relatorio"] = painel.relativo(relatorio, RAIZ)
+    saida["diagnostico"] = painel.diagnostico_do_ensaio(relatorio, RAIZ / "dados" / "prova", RAIZ)
     saida["conferencia"] = None
     if resultado.saida is not None:
         conferencia = painel.conferir_recebido(resultado.saida, PASTA_DO_PROFESSOR)
