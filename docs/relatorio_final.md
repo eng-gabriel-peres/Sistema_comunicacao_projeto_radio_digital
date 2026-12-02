@@ -1,6 +1,6 @@
 # Relatório final: enlace digital ADALM-Pluto → RTL-SDR
 
-SCM22108, Sistemas de Comunicação (IFSC). Equipe: Gabriel de Oliveira Peres (201920800001) e Heitor.
+SCM22108, Sistemas de Comunicação (IFSC). Equipe: Gabriel de Oliveira Peres (201920800001) e Heitor Sampaio Mendes (202310207570).
 
 ## 1. Resumo: o que construímos e o que alcançamos
 
