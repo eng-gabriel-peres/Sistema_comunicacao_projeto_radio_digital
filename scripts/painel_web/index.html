@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SisCom · Painel da prova</title>
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<aside class="lateral">
+  <div class="marca">
+    <div class="marca-icone"><svg viewBox="0 0 24 24"><path d="M2 12h3l3-8 4 16 4-12 2 4h4"/></svg></div>
+    <div><strong>SisCom</strong><span>Enlace Pluto → RTL-SDR</span></div>
+  </div>
+  <nav id="menu">
+    <a data-ir="inicio" class="ativo"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Início</a>
+    <div class="menu-grupo">Provas</div>
+    <a data-ir="prova-a"><svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>Prova A · velocidade</a>
+    <a data-ir="prova-b"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19 5a10 10 0 0 1 0 14M5 19A10 10 0 0 1 5 5"/></svg>Prova B · alcance</a>
+    <a data-ir="alcance"><svg viewBox="0 0 24 24"><path d="M3 20h18M5 20V10m5 10V4m5 16v-7m5 7v-4"/></svg>Relatório de alcance</a>
+    <div class="menu-grupo">Análise</div>
+    <a data-ir="resultados"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Resultados</a>
+    <a data-ir="espectro"><svg viewBox="0 0 24 24"><path d="M2 18h2l2-6 3 9 3-17 3 12 2-4h5"/></svg>Espectro ao vivo</a>
+    <a data-ir="galeria"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>Galeria</a>
+    <div class="menu-grupo">Sistema</div>
+    <a data-ir="calibracao"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>Calibração</a>
+    <a data-ir="configuracao"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Configuração</a>
+    <a data-ir="registro"><svg viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></svg>Registro</a>
+  </nav>
+  <div class="papel">
+    <span class="rotulo">Este PC é o</span>
+    <div class="segmentado" id="papel">
+      <button data-papel="tx">TX · Pluto</button>
+      <button data-papel="rx">RX · RTL</button>
+    </div>
+  </div>
+</aside>
+
+<main>
+  <header class="topo">
+    <div>
+      <h1 id="titulo">Início</h1>
+      <p id="subtitulo" class="mudo"></p>
+    </div>
+    <div class="chips">
+      <span class="chip" id="chip-pluto" title="Endereço do Pluto">Pluto: -</span>
+      <span class="chip" id="chip-ppm" title="Correção do RTL">RTL: -</span>
+      <span class="chip" id="chip-versao" title="Versão do código">-</span>
+      <span class="chip chip-relogio" id="relogio">--:--:--</span>
+    </div>
+  </header>
+
+  <section id="faixa" class="faixa ocioso">
+    <div class="faixa-texto">
+      <span class="faixa-ponto"></span>
+      <div><strong id="faixa-titulo">Pronto para começar</strong><small id="faixa-detalhe">Escolha uma prova no menu.</small></div>
+    </div>
+    <div class="faixa-direita">
+      <span id="faixa-contagem" class="contagem"></span>
+      <button class="botao fantasma" id="botao-parar">Parar</button>
+    </div>
+    <div class="faixa-progresso"><div id="faixa-barra"></div></div>
+  </section>
+
+  <!-- INÍCIO -->
+  <section class="pagina ativa" data-pagina="inicio">
+    <div class="grade-2">
+      <div class="cartao destaque">
+        <h2>Painel da prova</h2>
+        <p class="mudo">Tudo da competição em botões: o TX transmite o arquivo do professor, o RX grava, decodifica e mostra o resultado com gráficos. Por baixo rodam os mesmos scripts que foram ao ar em 25 e 26/11.</p>
+        <div class="atalhos">
+          <button class="atalho" data-ir="prova-a"><span>Prova A</span><small>sala · maior goodput</small></button>
+          <button class="atalho" data-ir="prova-b"><span>Prova B</span><small>área externa · alcance</small></button>
+          <button class="atalho" data-ir="resultados"><span>Resultados</span><small>dashboard dos ensaios</small></button>
+          <button class="atalho" data-ir="espectro"><span>Espectro</span><small>o sinal ao vivo</small></button>
+        </div>
+      </div>
+      <div class="cartao">
+        <h3>Regras de ouro</h3>
+        <ol class="regras">
+          <li><b>O mesmo perfil</b> nos dois PCs.</li>
+          <li><b>O RX grava só no PRONTO</b> do TX (a faixa laranja).</li>
+          <li><b>TX no máximo</b> (ganho 0 dB): não há limite de potência.</li>
+          <li>Na prova A, <b>o teste rápido escolhe o perfil</b>.</li>
+          <li>Na prova B, <b>escolher canal</b> em cada posição, com o Pluto parado.</li>
+        </ol>
+      </div>
+    </div>
+    <div class="cartao" id="inicio-ultimo">
+      <h3>Último resultado</h3>
+      <div id="inicio-ultimo-corpo" class="mudo">Nenhum ensaio ainda.</div>
+    </div>
+  </section>
+
+  <!-- PROVA A -->
+  <section class="pagina" data-pagina="prova-a">
+    <div class="cartao">
+      <h3>Perfil da prova A <span class="mudo pequeno">(o mesmo nos dois PCs)</span></h3>
+      <div class="perfis" id="perfis-a">
+        <button data-perfil="prova-a-8psk"><b>8-PSK</b><small>1 778 kbit/s · sinal forte</small></button>
+        <button data-perfil="prova-a"><b>DQPSK</b><small>1 218 kbit/s · padrão</small></button>
+        <button data-perfil="prova-a-fec"><b>DQPSK + FEC</b><small>626 kbit/s · sinal fraco</small></button>
+      </div>
+      <div id="recomendacao-a" class="recomendacao escondido"></div>
+    </div>
+    <div class="grade-2">
+      <div class="cartao passo">
+        <div class="passo-numero">1</div>
+        <h3>Teste rápido · 15 s</h3>
+        <p class="mudo">Mede o sinal na sala e diz qual perfil aguenta. O C/N0 não depende do perfil testado.</p>
+        <div class="so-tx"><button class="botao" data-acao="tx-teste" data-prova="a">Transmitir teste</button></div>
+        <div class="so-rx"><button class="botao" data-acao="rx-teste" data-prova="a">Gravar teste (no PRONTO)</button></div>
+      </div>
+      <div class="cartao passo">
+        <div class="passo-numero">2</div>
+        <h3>O ensaio que vale · 60 s</h3>
+        <p class="mudo">Com o perfil recomendado. O TX repete o arquivo até encher os 60 s.</p>
+        <div class="so-tx"><button class="botao grande" data-acao="tx" data-prova="a">TRANSMITIR</button></div>
+        <div class="so-rx"><button class="botao grande" data-acao="rx" data-prova="a">GRAVAR E DECODIFICAR</button></div>
+      </div>
+    </div>
+    <div class="cartao so-rx">
+      <h3>Ajustes do RX</h3>
+      <div class="campos">
+        <label>Ganho do RTL (dB)<input id="ganho-rx-a" type="number" step="1" value="30"></label>
+        <p class="mudo pequeno">Alvo do nível: −20 a −12 dBFS. Se aparecer saturação, use 20.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- PROVA B -->
+  <section class="pagina" data-pagina="prova-b">
+    <div class="grade-2">
+      <div class="cartao">
+        <h3>Posição</h3>
+        <div class="segmentado largo" id="posicoes-b">
+          <button data-posicao="P1">P1 · metade do caminho</button>
+          <button data-posicao="P2">P2 · final</button>
+        </div>
+        <div class="campos">
+          <label>Outra posição<input id="posicao-b" value="P1"></label>
+          <label>Distância (m, se souber)<input id="distancia-b" type="number" step="any" placeholder="pode ficar vazio"></label>
+          <label>Deslocamento (Hz, opcional)<input id="deslocamento-b" type="number" step="25000" placeholder="375000"></label>
+        </div>
+      </div>
+      <div class="cartao so-rx">
+        <div class="passo-numero">1</div>
+        <h3>Escolher canal · 10 s</h3>
+        <p class="mudo">Com o Pluto <b>parado</b>. Se o +375 kHz não estiver entre os mais limpos, use o deslocamento sugerido nos dois PCs.</p>
+        <button class="botao" data-acao="canal">Ouvir o canal</button>
+        <pre id="saida-canal" class="saida escondido"></pre>
+      </div>
+      <div class="cartao so-tx">
+        <h3>Transmissor</h3>
+        <p class="mudo">Fixo no ponto de partida, sempre no máximo. Avise o RX (telefone ou mensagem) no PRONTO.</p>
+      </div>
+    </div>
+    <div class="cartao passo">
+      <div class="passo-numero">2</div>
+      <h3>Ensaio da posição · 60 s</h3>
+      <p class="mudo">500 pacotes, 10 kbit/s e PER de até 1%. Passou: afaste para a próxima posição.</p>
+      <div class="so-tx"><button class="botao grande" data-acao="tx" data-prova="b">TRANSMITIR</button></div>
+      <div class="so-rx">
+        <div class="campos"><label>Ganho do RTL (dB)<input id="ganho-rx-b" type="number" step="1" value="40"></label></div>
+        <button class="botao grande" data-acao="rx" data-prova="b">GRAVAR E DECODIFICAR</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- RESULTADOS -->
+  <section class="pagina" data-pagina="resultados">
+    <div class="resultados">
+      <div class="cartao lista-ensaios">
+        <div class="lista-topo">
+          <h3>Ensaios</h3>
+          <div class="segmentado mini" id="filtro-prova">
+            <button data-filtro="" class="ativo">Todos</button><button data-filtro="a">A</button><button data-filtro="b">B</button>
+          </div>
+        </div>
+        <div id="ensaios" class="ensaios"></div>
+      </div>
+      <div id="painel-resultado" class="painel-resultado">
+        <div class="cartao vazio">Escolha um ensaio na lista, ou grave um.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ESPECTRO -->
+  <section class="pagina" data-pagina="espectro">
+    <div class="cartao">
+      <div class="linha-controles">
+        <label>Perfil<select id="perfil-espectro"></select></label>
+        <label>Ganho (dB)<input id="ganho-espectro" type="number" value="30" step="1"></label>
+        <button class="botao" id="botao-espectro">Ligar</button>
+        <div class="medidor"><span>Nível</span><b id="nivel-espectro">-</b><small>alvo −20 a −12 dBFS</small></div>
+        <div class="medidor"><span>Saturadas</span><b id="saturadas-espectro">-</b></div>
+      </div>
+      <div id="grafico-espectro" class="grafico alto"></div>
+      <p class="mudo pequeno">A faixa verde marca onde o sinal do perfil deve aparecer. Desligue antes de gravar (os botões de gravar desligam sozinhos).</p>
+    </div>
+  </section>
+
+  <!-- ALCANCE -->
+  <section class="pagina" data-pagina="alcance">
+    <div class="cartao">
+      <div class="linha-controles">
+        <label class="cresce">Pasta da prova<input id="pasta-alcance"></label>
+        <button class="botao fantasma" id="botao-posicoes">Atualizar</button>
+      </div>
+      <table class="tabela" id="tabela-posicoes"></table>
+      <button class="botao grande" id="botao-alcance">Gerar relatório de alcance</button>
+    </div>
+    <div class="cartao">
+      <div id="alcance-maior" class="numero-grande"></div>
+      <img id="figura-alcance" class="figura escondido" alt="alcance">
+    </div>
+  </section>
+
+  <!-- GALERIA -->
+  <section class="pagina" data-pagina="galeria">
+    <div id="galeria"></div>
+  </section>
+
+  <!-- CALIBRAÇÃO -->
+  <section class="pagina" data-pagina="calibracao">
+    <div class="grade-2">
+      <div class="cartao so-tx">
+        <h3>Tom de calibração (TX)</h3>
+        <p class="mudo">Um tom limpo para o RX medir o erro do oscilador.</p>
+        <div class="campos">
+          <label>Frequência do tom (Hz)<input id="tom-freq" type="number" value="919750000" step="1000"></label>
+          <label>Duração (s)<input id="tom-duracao" type="number" value="120"></label>
+        </div>
+        <button class="botao" id="botao-tom">Transmitir tom</button>
+      </div>
+      <div class="cartao so-rx">
+        <h3>Calibrar o RTL (RX)</h3>
+        <p class="mudo">Com o tom do TX no ar. O RTL deve estar ligado há uns 10 minutos.</p>
+        <div class="campos">
+          <label>Frequência do tom (Hz)<input id="cal-freq" type="number" value="919750000" step="1000"></label>
+          <label>Minutos ligado<input id="cal-minutos" type="number" value="10"></label>
+        </div>
+        <button class="botao" id="botao-calibrar">Calibrar</button>
+      </div>
+      <div class="cartao">
+        <h3>Correção atual</h3>
+        <div class="numero-grande" id="ppm-atual">-</div>
+        <p class="mudo">configs/rtl.toml · vale para o par Pluto + RTL medido.</p>
+        <div id="calibracao-nova" class="escondido">
+          <p>Medida agora: <b id="ppm-novo"></b></p>
+          <button class="botao" id="botao-aplicar">Aplicar no rtl.toml</button>
+        </div>
+      </div>
+    </div>
+    <div class="cartao"><h3>Última calibração</h3><img id="figura-calibracao" class="figura escondido" alt="calibração"></div>
+  </section>
+
+  <!-- CONFIGURAÇÃO -->
+  <section class="pagina" data-pagina="configuracao">
+    <div class="grade-2">
+      <div class="cartao">
+        <h3>Arquivo do professor</h3>
+        <div class="linha-controles">
+          <input id="arquivo" class="cresce" placeholder="C:\...\arquivo.enc">
+          <button class="botao fantasma" id="botao-arquivo">Escolher…</button>
+        </div>
+        <p id="info-arquivo" class="destaque-texto"></p>
+      </div>
+      <div class="cartao">
+        <h3>Pluto (TX)</h3>
+        <div class="linha-controles">
+          <input id="uri" class="cresce" list="lista-uri" placeholder="ip:192.168.2.1">
+          <datalist id="lista-uri"></datalist>
+          <button class="botao fantasma" id="botao-pluto">Procurar Pluto</button>
+        </div>
+        <p class="mudo pequeno">O endereço fica guardado. Se ficar vazio, o TX acha sozinho.</p>
+        <div class="campos">
+          <label>Ganho do TX (dB, 0 = máximo)<input id="ganho-tx" type="number" value="0" max="0" min="-89" step="1"></label>
+        </div>
+      </div>
+      <div class="cartao">
+        <h3>Diagnóstico</h3>
+        <p class="mudo">Python, bibliotecas e os rádios ligados neste PC.</p>
+        <button class="botao fantasma" id="botao-ambiente">Rodar diagnóstico</button>
+      </div>
+      <div class="cartao">
+        <h3>Pasta de hoje</h3>
+        <p id="pasta-hoje" class="mono"></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- REGISTRO -->
+  <section class="pagina" data-pagina="registro">
+    <div class="cartao"><pre id="console" class="console"></pre></div>
+  </section>
+</main>
+
+<div id="caixa-imagem" class="caixa-imagem escondido"><img alt=""><p></p></div>
+<div id="aviso" class="aviso escondido"></div>
+<script src="app.js"></script>
+</body>
+</html>

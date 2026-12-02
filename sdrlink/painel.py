@@ -294,3 +294,176 @@ def posicoes_da_pasta(pasta: Path) -> list[tuple[str, bool, float | None]]:
         distancia = r.get("distancia_m")
         linhas.append((nome, passou, None if distancia is None else float(distancia)))
     return linhas
+
+
+# ---------------------------------------------------------------------------
+# Painel web (bloco 37): o que a página pede ao servidor
+# ---------------------------------------------------------------------------
+
+PONTOS_DO_ESPECTRO = 600
+TRECHO_DO_ESPECTRO_S = 2.0
+AMOSTRAS_POR_SEGMENTO = 4096
+EXTENSOES_SERVIDAS = (".png", ".md", ".json", ".txt", ".bin", ".pdf")
+PASTAS_DE_IMAGENS = (
+    ("Provas e ensaios", "dados/prova"),
+    ("Calibração", "dados/calibracao"),
+    ("Figuras dos relatórios", "docs/figuras"),
+)
+MAX_IMAGENS_POR_GRUPO = 400
+MAX_ENSAIOS = 500
+
+
+def espectro_resumido(
+    amostras: np.ndarray[Any, Any], taxa_sps: float, pontos: int = PONTOS_DO_ESPECTRO
+) -> tuple[list[float], list[float]]:
+    """Espectro (Welch) em dB, de −taxa/2 a +taxa/2, reduzido a `pontos` pelo máximo de cada faixa.
+
+    O máximo (e não a média) preserva os picos estreitos, como os surtos de interferência.
+
+    Raises:
+        ValueError: amostras de menos ou taxa inválida.
+    """
+    from scipy import signal  # noqa: PLC0415 (só quem desenha espectro precisa)
+
+    if taxa_sps <= 0 or len(amostras) < AMOSTRAS_POR_SEGMENTO // 4:
+        raise ValueError("amostras de menos ou taxa inválida para o espectro")
+    f, p = signal.welch(np.asarray(amostras), taxa_sps,
+                        nperseg=min(AMOSTRAS_POR_SEGMENTO, len(amostras)),
+                        return_onesided=False)  # fmt: skip
+    f, p = np.fft.fftshift(f), np.fft.fftshift(p)
+    grupos = max(1, len(f) // pontos)
+    n = (len(f) // grupos) * grupos
+    f_khz = f[:n].reshape(-1, grupos).mean(axis=1) / 1e3
+    db = 10 * np.log10(p[:n].reshape(-1, grupos).max(axis=1) + 1e-20)
+    return [round(float(v), 2) for v in f_khz], [round(float(v), 2) for v in db]
+
+
+def espectro_da_captura(captura: Path, taxa_sps: float) -> tuple[list[float], list[float]]:
+    """Espectro de um trecho do meio da gravação (onde o TX está no ar)."""
+    x = np.load(captura, mmap_mode="r")
+    meio = len(x) // 2
+    trecho = np.asarray(
+        x[max(0, meio - int(TRECHO_DO_ESPECTRO_S * taxa_sps) // 2) :][
+            : int(TRECHO_DO_ESPECTRO_S * taxa_sps)
+        ]
+    )
+    return espectro_resumido(trecho, taxa_sps)
+
+
+def resultado_em_json(r: Resultado, raiz: Path) -> dict[str, Any]:
+    """O Resultado no formato da página (caminhos relativos à raiz do repositório)."""
+    previa = previa_do_arquivo(r.arquivo_recebido) if r.arquivo_recebido else None
+    figura = None
+    if r.captura is not None:
+        candidata = r.captura.with_name(r.captura.stem + "_relatorio.png")
+        figura = relativo(candidata, raiz) if candidata.is_file() else None
+    return {
+        "prova": r.prova,
+        "perfil": r.perfil,
+        "passou": r.passou,
+        "veredito": r.veredito,
+        "cartoes": r.cartoes,
+        "por_segundo": r.por_segundo,
+        "limites_banda_khz": r.limites_banda_khz,
+        "recomendacao": r.recomendacao,
+        "arquivo_recebido": relativo(r.arquivo_recebido, raiz) if r.arquivo_recebido else None,
+        "figura": figura,
+        "previa": None if previa is None else {
+            "tamanho": previa.tamanho, "sha256": previa.sha256, "hexa": previa.hexa,
+        },
+    }  # fmt: skip
+
+
+def relativo(caminho: Path, raiz: Path) -> str:
+    """Caminho relativo à raiz com barras normais (o que a página usa nos links)."""
+    return caminho.resolve().relative_to(raiz.resolve()).as_posix()
+
+
+def caminho_seguro(raiz: Path, pedido: str) -> Path:
+    """O arquivo pedido pela página, só se estiver dentro da raiz e tiver extensão permitida.
+
+    Raises:
+        PermissionError: fora da raiz ou extensão não permitida.
+        FileNotFoundError: não existe.
+    """
+    caminho = (raiz / pedido).resolve()
+    if (
+        not caminho.is_relative_to(raiz.resolve())
+        or caminho.suffix.lower() not in EXTENSOES_SERVIDAS
+    ):
+        raise PermissionError(f"arquivo não permitido: {pedido}")
+    if not caminho.is_file():
+        raise FileNotFoundError(pedido)
+    return caminho
+
+
+def listar_ensaios(pasta_provas: Path, raiz: Path) -> list[dict[str, Any]]:
+    """Todos os ensaios com resumo, do mais novo para o mais antigo, com o essencial de cada um."""
+    resumos = sorted(pasta_provas.glob("*/*_resumo.json"), key=lambda c: c.stat().st_mtime,
+                     reverse=True)[:MAX_ENSAIOS]  # fmt: skip
+    ensaios = []
+    for arquivo in resumos:
+        r = _ler_json(arquivo)
+        if r.get("prova") not in PERFIS_DA_PROVA or "perfil" not in r:
+            continue
+        passou, _, _ = _veredito(r, None) if _perfil_conhecido(r) else (False, "", "")
+        relatorio = arquivo.with_name(arquivo.name.removesuffix("_resumo.json") + "_relatorio.md")
+        ensaios.append({
+            "relatorio": relativo(relatorio, raiz),
+            "nome": arquivo.name.removesuffix("_resumo.json"),
+            "pasta": arquivo.parent.name,
+            "prova": r["prova"], "perfil": r["perfil"], "passou": passou,
+            "goodput_kbps": round(float(r.get("goodput_bps") or 0.0) / 1e3, 1),
+            "per": r.get("per"), "posicao": r.get("posicao"), "distancia_m": r.get("distancia_m"),
+            "quando": arquivo.stat().st_mtime,
+        })  # fmt: skip
+    return ensaios
+
+
+def _perfil_conhecido(resumo: dict[str, Any]) -> bool:
+    try:
+        config.perfil(str(resumo["perfil"]))
+    except (KeyError, ValueError):
+        return False
+    return True
+
+
+def listar_imagens(raiz: Path) -> list[dict[str, Any]]:
+    """As figuras do projeto em grupos (provas, calibração, relatórios), as mais novas primeiro."""
+    grupos = []
+    for titulo, pasta in PASTAS_DE_IMAGENS:
+        arquivos = sorted((raiz / pasta).rglob("*.png"), key=lambda c: c.stat().st_mtime,
+                          reverse=True)[:MAX_IMAGENS_POR_GRUPO]  # fmt: skip
+        grupos.append({
+            "titulo": titulo,
+            "imagens": [{"caminho": relativo(a, raiz), "nome": a.stem, "pasta": a.parent.name}
+                        for a in arquivos],
+        })  # fmt: skip
+    return grupos
+
+
+def correcao_da_linha(linha: str) -> int | None:
+    """A correção que o calibrar_rtl.py achou, na linha "Correção total   : +88 ppm"."""
+    texto = linha.strip()
+    if not texto.startswith("Correção total"):
+        return None
+    numero = texto.split(":", 1)[1].strip().removesuffix("ppm").strip()
+    return round(float(numero))
+
+
+def aplicar_correcao_ppm(arquivo: Path, ppm: int, nota: str) -> None:
+    """Troca o [calibracao].correcao_ppm do rtl.toml, guardando a correção anterior no histórico.
+
+    Raises:
+        ValueError: correção fora de ±200 ppm ou arquivo sem a chave.
+    """
+    if abs(ppm) > config.CORRECAO_MAXIMA_PPM:
+        raise ValueError(f"correção de {ppm} ppm fora de ±{config.CORRECAO_MAXIMA_PPM}")
+    linhas = arquivo.read_text(encoding="utf-8").splitlines()
+    indice = next((i for i, linha in enumerate(linhas) if linha.startswith("correcao_ppm")), None)
+    if indice is None:
+        raise ValueError(f"{arquivo}: sem a linha correcao_ppm")
+    anterior = linhas[indice]
+    linhas[indice] = f"correcao_ppm = {ppm}  # {nota}"
+    linhas.append(f"# Antes (trocada pelo painel): {anterior}")
+    arquivo.write_text("\n".join(linhas) + "\n", encoding="utf-8", newline="\n")

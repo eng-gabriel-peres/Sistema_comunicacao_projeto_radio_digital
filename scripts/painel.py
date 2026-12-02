@@ -1,62 +1,51 @@
-"""Painel gráfico da prova: TX, RX e alcance com botões, sem colar comando no terminal.
+"""Painel da prova: um app web local (tema escuro) para TX, RX, resultados, alcance e calibração.
 
 Uso (ou dois cliques no painel.bat da raiz do repositório):
-    python scripts/painel.py          abre na aba TX
-    python scripts/painel.py --rx     abre na aba RX
+    python scripts/painel.py              abre o navegador em http://127.0.0.1:8765
+    python scripts/painel.py --porta 9000 --sem-navegador
 
-Por baixo o painel roda os mesmos prova_tx.py e prova_rx.py que foram ao ar em 25 e
-26/11 e lê os registros que eles deixam; a lógica que dá para testar sem tela está em
-sdrlink/painel.py.
+O servidor só atende este computador (127.0.0.1) e não precisa de internet. Por baixo ele
+roda os mesmos prova_tx.py, prova_rx.py, escolher_canal.py, relatorio_alcance.py,
+calibrar_rtl.py e transmitir_tom.py que foram ao ar em 25 e 26/11; a página (pasta
+scripts/painel_web/) só mostra e pede. A lógica testável fica em sdrlink/painel.py.
 """
 
 from __future__ import annotations
 
+import argparse
+import contextlib
 import json
+import mimetypes
 import os
-import queue
 import subprocess
 import sys
 import threading
-import tkinter as tk
+import time
+import webbrowser
 from collections.abc import Callable
 from datetime import datetime
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
-import matplotlib
-import matplotlib.image
 import numpy as np
-from scipy import signal
-
-matplotlib.use("TkAgg")
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-from matplotlib.figure import Figure
 
 from sdrlink import config, painel
+from sdrlink.registro import versao_do_codigo
 from sdrlink.transmissor import TAMANHO_PAYLOAD
 
 RAIZ = Path(__file__).resolve().parents[1]
-TASKKILL = str(Path(os.environ.get("SYSTEMROOT", "C:/Windows")) / "System32" / "taskkill.exe")
-AVISO_MAX = 70  # caracteres que cabem na faixa de aviso
+WEB = Path(__file__).resolve().parent / "painel_web"
 PREFERENCIAS = Path.home() / ".sdrlink_painel.json"
-INTERVALO_MS = 100
-LINHAS_POR_CICLO = 200
-CORES = {"cinza": "#6b7280", "azul": "#1d4ed8", "verde": "#15803d", "vermelho": "#b91c1c",
-         "laranja": "#c2410c"}  # fmt: skip
-ESPECTRO_AO_VIVO_MAX = 100_000  # quadros do espectro ao vivo (o laço sempre termina)
-TRECHO_ESPECTRO_S = 2.0
-ESPERA_RTL_MS = 1500  # o espectro ao vivo termina a captura e solta o RTL
-FONTE_GRANDE = ("Segoe UI", 20, "bold")
-FONTE_MEDIA = ("Segoe UI", 11)
-FONTE_CARTAO = ("Segoe UI", 13, "bold")
-
-
-def nova_tela(figura: Figure, pai: tk.Misc) -> Any:
-    """A área de desenho do Matplotlib dentro da janela (o Matplotlib não tem tipos para ela)."""
-    tela = FigureCanvasTkAgg(figura, master=pai)  # type: ignore[no-untyped-call]
-    tela.get_tk_widget().pack(fill="both", expand=True)  # type: ignore[no-untyped-call]
-    return tela
+PORTA_PADRAO = 8765
+MAX_LINHAS = 4000
+ESPERA_RTL_S = 1.5  # o espectro ao vivo termina a captura e solta o RTL
+QUADROS_AO_VIVO_MAX = 1_000_000  # o laço do espectro ao vivo sempre termina
+TOM_PADRAO_HZ = 919.75e6
+TASKKILL = str(Path(os.environ.get("SYSTEMROOT", "C:/Windows")) / "System32" / "taskkill.exe")
+Rota = Callable[["Manipulador", dict[str, Any]], Any]
 
 
 def pasta_de_hoje() -> Path:
@@ -65,7 +54,7 @@ def pasta_de_hoje() -> Path:
 
 
 def ler_preferencias() -> dict[str, Any]:
-    """O endereço do Pluto, o último arquivo e os ganhos da última vez."""
+    """Papel do PC, endereço do Pluto, arquivo e ganhos da última vez."""
     try:
         dados = json.loads(PREFERENCIAS.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -73,713 +62,525 @@ def ler_preferencias() -> dict[str, Any]:
     return dados if isinstance(dados, dict) else {}
 
 
-def salvar_preferencias(**valores: Any) -> None:
-    """Guarda as escolhas para a próxima vez (não é crítico se falhar)."""
+def salvar_preferencias(valores: dict[str, Any]) -> dict[str, Any]:
+    """Junta as escolhas novas às antigas e guarda (não é crítico se falhar)."""
     dados = ler_preferencias() | valores
-    try:
+    with contextlib.suppress(OSError):
         PREFERENCIAS.write_text(json.dumps(dados, ensure_ascii=False, indent=1), encoding="utf-8")
-    except OSError:
-        return
+    return dados
 
 
-class Execucao:
-    """Roda um script do projeto em segundo plano e entrega a saída linha a linha."""
+class Tarefa:
+    """Um script do projeto rodando em segundo plano, com a saída e a etapa em que está."""
 
-    def __init__(self) -> None:
-        """Nada rodando."""
-        self.processo: subprocess.Popen[str] | None = None
-        self.linhas: queue.Queue[str | None] = queue.Queue()
-
-    @property
-    def rodando(self) -> bool:
-        """True enquanto o script não terminou."""
-        return self.processo is not None and self.processo.poll() is None
-
-    def iniciar(self, script: str, argumentos: list[str]) -> None:
-        """Começa o script; a saída vai para a fila (None no fim)."""
+    def __init__(self, tipo: str, script: str, argumentos: list[str], duracao_s: float) -> None:
+        """Começa o script já (a saída é lida numa thread)."""
+        self.tipo, self.script, self.duracao_s = tipo, script, duracao_s
+        self.linhas: list[str] = [f"$ {script} {' '.join(argumentos)}"]
+        self.etapa = "iniciando"
+        self.inicio = time.time()
+        self.fim_previsto: float | None = None
+        self.relatorio: Path | None = None
+        self.correcao_ppm: int | None = None
+        self.codigo: int | None = None
         ambiente = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1",
                     "PYTHONPATH": str(RAIZ)}  # fmt: skip
-        comando = [sys.executable, str(RAIZ / "scripts" / script), *argumentos]
-        self.linhas.put(f"$ {script} {' '.join(argumentos)}")
         self.processo = subprocess.Popen(  # noqa: S603 (só os scripts do projeto)
-            comando, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            encoding="utf-8", errors="replace", cwd=RAIZ, env=ambiente,
+            [sys.executable, str(RAIZ / "scripts" / script), *argumentos],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+            errors="replace", cwd=RAIZ, env=ambiente,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )  # fmt: skip
         threading.Thread(target=self._ler, daemon=True).start()
 
+    @property
+    def rodando(self) -> bool:
+        """True enquanto o script não terminou."""
+        return self.codigo is None
+
     def _ler(self) -> None:
-        processo = self.processo
-        if processo is None or processo.stdout is None:
-            return
-        for linha in processo.stdout:
-            self.linhas.put(linha.rstrip("\n"))
-        processo.wait()
-        self.linhas.put(None)
+        saida = self.processo.stdout
+        if saida is not None:
+            with saida:
+                for linha in saida:
+                    self._linha(linha.rstrip("\n"))
+        codigo = self.processo.wait()
+        if self.etapa not in ("erro", "parado"):
+            self.etapa = "concluido" if codigo == 0 else "erro"
+        self.fim_previsto = None
+        self.codigo = codigo  # por último: quem vê "terminou" já vê a etapa final
+
+    def _linha(self, linha: str) -> None:
+        self.linhas.append(linha)
+        del self.linhas[:-MAX_LINHAS]
+        agora = time.time()
+        etapa = painel.etapa_do_tx(linha) if self.tipo == "tx" else painel.etapa_do_rx(linha)
+        if etapa == "pronto":
+            self.fim_previsto = agora + painel.ATRASO_TX_S + self.duracao_s
+        elif etapa in ("no_ar", "gravando"):
+            self.fim_previsto = agora + self.duracao_s
+        elif etapa == "decodificando":
+            self.fim_previsto = None
+        elif etapa == "relatorio":
+            self.relatorio = painel.caminho_do_relatorio(linha)
+        if etapa is not None and etapa != "relatorio":
+            self.etapa = etapa
+        correcao = painel.correcao_da_linha(linha)
+        if correcao is not None:
+            self.correcao_ppm = correcao
 
     def parar(self) -> None:
         """Mata o script e os filhos dele (o transmitir.py segura o Pluto)."""
-        if not self.rodando or self.processo is None:
+        if self.rodando:
+            subprocess.run(  # noqa: S603 (ferramenta do Windows)
+                [TASKKILL, "/T", "/F", "/PID", str(self.processo.pid)],
+                capture_output=True, check=False,
+            )  # fmt: skip
+            self.etapa = "parado"
+
+    def em_json(self, desde: int) -> dict[str, Any]:
+        """O estado para a página: só as linhas a partir de `desde`."""
+        falta = None if self.fim_previsto is None else max(0.0, self.fim_previsto - time.time())
+        return {
+            "tipo": self.tipo, "script": self.script, "etapa": self.etapa,
+            "rodando": self.rodando, "codigo": self.codigo, "falta_s": falta,
+            "duracao_s": self.duracao_s, "decorrido_s": time.time() - self.inicio,
+            "linhas": self.linhas[desde:], "total_linhas": len(self.linhas),
+            "relatorio": None if self.relatorio is None else painel.relativo(self.relatorio, RAIZ),
+            "correcao_ppm": self.correcao_ppm,
+        }  # fmt: skip
+
+
+class AoVivo:
+    """Espectro ao vivo do RTL, numa thread, até mandarem parar."""
+
+    def __init__(self) -> None:
+        """Desligado."""
+        self.ligado = threading.Event()
+        self.quadro: dict[str, Any] | None = None
+        self.erro: str | None = None
+
+    def ligar(self, perfil_nome: str, ganho_db: float) -> None:
+        """Começa a capturar (se já não estiver)."""
+        if self.ligado.is_set():
             return
-        subprocess.run(  # noqa: S603 (ferramenta do Windows)
-            [TASKKILL, "/T", "/F", "/PID", str(self.processo.pid)],
-            capture_output=True, check=False,
-        )  # fmt: skip
+        self.erro, self.quadro = None, None
+        self.ligado.set()
+        threading.Thread(target=self._laco, args=(perfil_nome, ganho_db), daemon=True).start()
 
-    def novas_linhas(self) -> list[str | None]:
-        """O que chegou desde a última chamada (no máximo LINHAS_POR_CICLO)."""
-        saida: list[str | None] = []
-        for _ in range(LINHAS_POR_CICLO):
-            try:
-                saida.append(self.linhas.get_nowait())
-            except queue.Empty:
-                break
-        return saida
+    def desligar(self) -> bool:
+        """Para; devolve True se estava ligado (quem vai gravar espera o RTL soltar)."""
+        estava = self.ligado.is_set()
+        self.ligado.clear()
+        return estava
 
-
-class Aviso(tk.Label):
-    """A faixa grande de estado (GERANDO, PRONTO, NO AR...) com cor."""
-
-    def __init__(self, pai: tk.Misc) -> None:
-        """Começa em espera."""
-        super().__init__(pai, font=FONTE_GRANDE, fg="white", bg=CORES["cinza"], pady=10)
-        self.mostrar("Pronto para começar", "cinza")
-
-    def mostrar(self, texto: str, cor: str) -> None:
-        """Troca o texto e a cor."""
-        self.configure(text=texto, bg=CORES[cor])
-
-
-def caixa_de_registro(pai: tk.Misc, altura: int = 8) -> tk.Text:
-    """A área de texto com a saída do script, para o caso de erro."""
-    return tk.Text(pai, height=altura, font=("Consolas", 9), wrap="word", state="disabled")
-
-
-def escrever(caixa: tk.Text, linha: str) -> None:
-    """Acrescenta uma linha no fim da caixa de registro."""
-    caixa.configure(state="normal")
-    caixa.insert("end", linha + "\n")
-    caixa.see("end")
-    caixa.configure(state="disabled")
-
-
-def numero_ou_none(texto: str) -> float | None:
-    """O número do campo, ou None se estiver vazio."""
-    texto = texto.strip().replace(",", ".")
-    return float(texto) if texto else None
-
-
-class AbaTx(ttk.Frame):
-    """O PC do Pluto: arquivo, Pluto, prova, ganho e os botões de transmitir."""
-
-    def __init__(self, pai: tk.Misc) -> None:
-        """Monta a aba com as escolhas da última vez."""
-        super().__init__(pai, padding=12)
-        prefs = ler_preferencias()
-        self.execucao = Execucao()
-        self.arquivo = tk.StringVar(value=prefs.get("arquivo", ""))
-        self.uri = tk.StringVar(value=prefs.get("uri", ""))
-        self.prova = tk.StringVar(value="a")
-        self.perfil = tk.StringVar(value=painel.PERFIL_PADRAO["a"])
-        self.ganho = tk.DoubleVar(value=painel.GANHO_TX_MAXIMO_DB)
-        self.deslocamento = tk.StringVar(value="")
-        self.info_arquivo = tk.StringVar(value="")
-        self.relogio = tk.StringVar(value="")
-        self.fim_previsto: float | None = None
-        self.duracao = painel.DURACAO_PROVA_S
-        self._montar()
-        self._atualizar_arquivo()
-
-    def _montar(self) -> None:
-        escolhas = ttk.LabelFrame(self, text="1. Configuração", padding=10)
-        escolhas.pack(fill="x")
-        self._linha_arquivo(escolhas)
-        self._linha_pluto(escolhas)
-        self._linha_prova(escolhas)
-        self._linha_ganho(escolhas)
-        botoes = ttk.LabelFrame(self, text="2. Transmitir", padding=10)
-        botoes.pack(fill="x", pady=8)
-        ttk.Button(botoes, text="Teste rápido (15 s)", command=lambda: self._transmitir(True)).pack(
-            side="left", padx=4, ipady=6
-        )
-        ttk.Button(botoes, text="TRANSMITIR (60 s)", command=lambda: self._transmitir(False)).pack(
-            side="left", padx=4, ipady=6
-        )
-        ttk.Button(botoes, text="Parar", command=self._parar).pack(side="left", padx=4, ipady=6)
-        self.aviso = Aviso(self)
-        self.aviso.pack(fill="x", pady=(4, 0))
-        ttk.Label(self, textvariable=self.relogio, font=FONTE_MEDIA).pack(pady=4)
-        self.registro = caixa_de_registro(self, 12)
-        self.registro.pack(fill="both", expand=True)
-
-    def _linha_arquivo(self, pai: ttk.LabelFrame) -> None:
-        ttk.Label(pai, text="Arquivo do professor:").grid(row=0, column=0, sticky="w")
-        ttk.Entry(pai, textvariable=self.arquivo, width=60).grid(row=0, column=1, sticky="we")
-        ttk.Button(pai, text="Escolher...", command=self._escolher_arquivo).grid(row=0, column=2)
-        ttk.Label(pai, textvariable=self.info_arquivo, foreground=CORES["azul"]).grid(
-            row=1, column=1, sticky="w"
-        )
-
-    def _linha_pluto(self, pai: ttk.LabelFrame) -> None:
-        ttk.Label(pai, text="Endereço do Pluto:").grid(row=2, column=0, sticky="w", pady=4)
-        self.lista_uri = ttk.Combobox(pai, textvariable=self.uri, width=57)
-        self.lista_uri.grid(row=2, column=1, sticky="we")
-        ttk.Button(pai, text="Procurar Pluto", command=self._procurar_pluto).grid(row=2, column=2)
-
-    def _linha_prova(self, pai: ttk.LabelFrame) -> None:
-        ttk.Label(pai, text="Prova:").grid(row=3, column=0, sticky="w", pady=4)
-        quadro = ttk.Frame(pai)
-        quadro.grid(row=3, column=1, sticky="w")
-        for valor, texto in (("a", "A (sala, velocidade)"), ("b", "B (externa, alcance)")):
-            ttk.Radiobutton(quadro, text=texto, value=valor, variable=self.prova,
-                            command=self._trocar_prova).pack(side="left", padx=6)  # fmt: skip
-        ttk.Label(pai, text="Perfil:").grid(row=4, column=0, sticky="w")
-        self.lista_perfil = ttk.Combobox(pai, textvariable=self.perfil, state="readonly", width=20,
-                                         values=painel.PERFIS_DA_PROVA["a"])  # fmt: skip
-        self.lista_perfil.grid(row=4, column=1, sticky="w")
-        ttk.Label(pai, text="Deslocamento (Hz, opcional):").grid(row=5, column=0, sticky="w")
-        ttk.Entry(pai, textvariable=self.deslocamento, width=12).grid(row=5, column=1, sticky="w")
-
-    def _linha_ganho(self, pai: ttk.LabelFrame) -> None:
-        ttk.Label(pai, text="Ganho do TX (dB):").grid(row=6, column=0, sticky="w", pady=4)
-        quadro = ttk.Frame(pai)
-        quadro.grid(row=6, column=1, sticky="w")
-        ttk.Spinbox(quadro, from_=-89, to=0, increment=1, textvariable=self.ganho, width=6).pack(
-            side="left"
-        )
-        ttk.Label(quadro, text="0 = máximo (padrão da prova, sem limite de potência)").pack(
-            side="left", padx=6
-        )
-
-    def _escolher_arquivo(self) -> None:
-        caminho = filedialog.askopenfilename(title="Arquivo do professor")
-        if caminho:
-            self.arquivo.set(caminho)
-            self._atualizar_arquivo()
-
-    def _atualizar_arquivo(self) -> None:
-        caminho = Path(self.arquivo.get()) if self.arquivo.get() else None
-        if caminho is None or not caminho.is_file():
-            self.info_arquivo.set("escolha o arquivo que o professor entregou")
-            return
-        tamanho = caminho.stat().st_size
-        pacotes = -(-tamanho // TAMANHO_PAYLOAD)
-        self.info_arquivo.set(
-            f"{tamanho:,} bytes = {pacotes:,} pacotes de 128 bytes".replace(",", ".")
-        )
-
-    def _trocar_prova(self) -> None:
-        perfis = painel.PERFIS_DA_PROVA[self.prova.get()]
-        self.lista_perfil.configure(values=perfis)
-        self.perfil.set(painel.PERFIL_PADRAO[self.prova.get()])
-
-    def _procurar_pluto(self) -> None:
-        self.aviso.mostrar("Procurando o Pluto...", "azul")
-        threading.Thread(target=self._procurar_em_segundo_plano, daemon=True).start()
-
-    def _procurar_em_segundo_plano(self) -> None:
-        from sdrlink.hw import pluto_tx  # noqa: PLC0415 (libiio só quando precisa)
-
-        candidatos = [pluto_tx.URI_PADRAO, *pluto_tx.plutos_encontrados()]
-        respondem = [u for u in dict.fromkeys(candidatos) if pluto_tx.pluto_responde(u)]
-        self.after(0, lambda: self._mostrar_plutos(respondem))
-
-    def _mostrar_plutos(self, uris: list[str]) -> None:
-        self.lista_uri.configure(values=uris)
-        if not uris:
-            self.aviso.mostrar("Nenhum Pluto respondeu: confira o cabo USB", "vermelho")
-            return
-        self.uri.set(uris[0])
-        salvar_preferencias(uri=uris[0])
-        self.aviso.mostrar(f"Pluto encontrado: {uris[0]}", "verde")
-
-    def _transmitir(self, teste: bool) -> None:
-        if self.execucao.rodando:
-            messagebox.showwarning("TX", "Já está transmitindo. Use Parar antes.")
-            return
-        try:
-            argumentos = painel.PedidoTx(
-                arquivo=Path(self.arquivo.get()), prova=self.prova.get(), perfil=self.perfil.get(),
-                ganho_db=float(self.ganho.get()), uri=self.uri.get().strip() or None, teste=teste,
-                deslocamento_hz=numero_ou_none(self.deslocamento.get()),
-            ).argumentos()  # fmt: skip
-        except (ValueError, tk.TclError) as erro:
-            messagebox.showerror("TX", str(erro))
-            return
-        if not Path(self.arquivo.get()).is_file():
-            messagebox.showerror("TX", "Escolha o arquivo do professor primeiro.")
-            return
-        salvar_preferencias(arquivo=self.arquivo.get(), uri=self.uri.get())
-        self.duracao = painel.DURACAO_TESTE_S if teste else painel.DURACAO_PROVA_S
-        self.aviso.mostrar("GERANDO O SINAL (cerca de 1 min)...", "azul")
-        self.execucao.iniciar("prova_tx.py", argumentos)
-        self.after(INTERVALO_MS, self._acompanhar)
-
-    def _parar(self) -> None:
-        self.execucao.parar()
-        self.fim_previsto = None
-        self.relogio.set("")
-        self.aviso.mostrar("Parado", "cinza")
-
-    def _acompanhar(self) -> None:
-        for linha in self.execucao.novas_linhas():
-            if linha is None:
-                self._terminou()
-                return
-            escrever(self.registro, linha)
-            self._etapa(painel.etapa_do_tx(linha))
-        self._contar()
-        self.after(INTERVALO_MS, self._acompanhar)
-
-    def _etapa(self, etapa: str | None) -> None:
-        agora = datetime.now().timestamp()
-        if etapa == "pronto":
-            self.aviso.mostrar("PRONTO: AVISE O RX PARA GRAVAR AGORA", "laranja")
-            self.fim_previsto = agora + painel.ATRASO_TX_S + self.duracao
-        elif etapa == "no_ar":
-            self.aviso.mostrar("NO AR", "vermelho")
-            self.fim_previsto = agora + self.duracao
-        elif etapa == "erro":
-            self.aviso.mostrar("ERRO: veja o registro abaixo", "vermelho")
-
-    def _contar(self) -> None:
-        if self.fim_previsto is None:
-            return
-        falta = self.fim_previsto - datetime.now().timestamp()
-        self.relogio.set(f"faltam {max(falta, 0):.0f} s" if falta > 0 else "terminando...")
-
-    def _terminou(self) -> None:
-        self.fim_previsto = None
-        self.relogio.set("")
-        codigo = self.execucao.processo.returncode if self.execucao.processo else None
-        if codigo == 0:
-            self.aviso.mostrar("TRANSMISSÃO CONCLUÍDA", "verde")
-        else:
-            self.aviso.mostrar("TERMINOU COM ERRO: veja o registro", "vermelho")
-
-
-class AbaRx(ttk.Frame):
-    """O PC do RTL: espectro ao vivo, gravar e decodificar, e o quadro de resultados."""
-
-    def __init__(self, pai: tk.Misc) -> None:
-        """Monta a aba com as escolhas da última vez."""
-        super().__init__(pai, padding=8)
-        prefs = ler_preferencias()
-        self.execucao = Execucao()
-        self.prova = tk.StringVar(value="a")
-        self.perfil = tk.StringVar(value=painel.PERFIL_PADRAO["a"])
-        self.ganho = tk.DoubleVar(value=prefs.get("ganho_rx_a", painel.GANHO_RX_PADRAO_DB["a"]))
-        self.posicao = tk.StringVar(value="P1")
-        self.distancia = tk.StringVar(value="")
-        self.deslocamento = tk.StringVar(value="")
-        self.relogio = tk.StringVar(value="")
-        self.fim_previsto: float | None = None
-        self.ao_vivo = threading.Event()
-        self.relatorio: Path | None = None
-        self.pasta_saida: Path | None = None
-        self.cartoes: dict[str, tk.StringVar] = {}
-        self.ao_vivo_ligado = False
-        self._montar()
-
-    def _montar(self) -> None:
-        esquerda = ttk.Frame(self)
-        esquerda.pack(side="left", fill="y")
-        direita = ttk.Frame(self)
-        direita.pack(side="left", fill="both", expand=True, padx=(10, 0))
-        self._escolhas(esquerda)
-        self._botoes(esquerda)
-        self.registro = caixa_de_registro(esquerda, 10)
-        self.registro.pack(fill="both", expand=True, pady=(6, 0))
-        self.aviso = Aviso(direita)
-        self.aviso.pack(fill="x")
-        ttk.Label(direita, textvariable=self.relogio, font=FONTE_MEDIA).pack()
-        self._quadro_de_cartoes(direita)
-        self._graficos(direita)
-        self._mensagem(direita)
-
-    def _escolhas(self, pai: ttk.Frame) -> None:
-        caixa = ttk.LabelFrame(pai, text="1. Configuração", padding=8)
-        caixa.pack(fill="x")
-        for valor, texto in (("a", "Prova A (sala)"), ("b", "Prova B (externa)")):
-            ttk.Radiobutton(caixa, text=texto, value=valor, variable=self.prova,
-                            command=self._trocar_prova).pack(anchor="w")  # fmt: skip
-        campos: list[tuple[str, tk.Variable]] = [
-            ("Ganho do RTL (dB)", self.ganho), ("Posição", self.posicao),
-            ("Distância (m, opcional)", self.distancia),
-            ("Deslocamento (Hz, opcional)", self.deslocamento),
-        ]  # fmt: skip
-        ttk.Label(caixa, text="Perfil (o mesmo do TX)").pack(anchor="w", pady=(6, 0))
-        self.lista_perfil = ttk.Combobox(caixa, textvariable=self.perfil, state="readonly",
-                                         values=painel.PERFIS_DA_PROVA["a"], width=18)  # fmt: skip
-        self.lista_perfil.pack(anchor="w")
-        for rotulo, variavel in campos:
-            ttk.Label(caixa, text=rotulo).pack(anchor="w", pady=(6, 0))
-            ttk.Entry(caixa, textvariable=variavel, width=20).pack(anchor="w")
-
-    def _botoes(self, pai: ttk.Frame) -> None:
-        caixa = ttk.LabelFrame(pai, text="2. Receber", padding=8)
-        caixa.pack(fill="x", pady=6)
-        botoes: list[tuple[str, Callable[[], None]]] = [
-            ("Espectro ao vivo (liga/desliga)", self._alternar_ao_vivo),
-            ("Escolher canal (prova B, TX parado)", self._escolher_canal),
-            ("Teste rápido (no PRONTO do TX)", lambda: self._receber(teste=True)),
-            ("GRAVAR E DECODIFICAR (no PRONTO)", lambda: self._receber(teste=False)),
-            ("Reprocessar uma gravação...", self._reprocessar),
-            ("Parar", self._parar),
-            ("Abrir a pasta dos resultados", self._abrir_pasta),
-        ]
-        for texto, acao in botoes:
-            ttk.Button(caixa, text=texto, command=acao).pack(fill="x", pady=2, ipady=3)
-
-    def _quadro_de_cartoes(self, pai: ttk.Frame) -> None:
-        quadro = ttk.Frame(pai)
-        quadro.pack(fill="x", pady=4)
-        rotulos = ("Pacotes recebidos", "Bits úteis recebidos", "Goodput", "PER", "Eb/N0", "C/N0",
-                   "Banda a 99%", "Offset", "Nível no RTL", "Posição", "Distância",
-                   "Perfil")  # fmt: skip
-        for n, rotulo in enumerate(rotulos):
-            caixa = ttk.LabelFrame(quadro, text=rotulo, padding=4)
-            caixa.grid(row=n // 6, column=n % 6, sticky="nsew", padx=2, pady=2)
-            variavel = tk.StringVar(value="-")
-            ttk.Label(caixa, textvariable=variavel, font=FONTE_CARTAO).pack()
-            self.cartoes[rotulo] = variavel
-        for coluna in range(6):
-            quadro.columnconfigure(coluna, weight=1)
-        self.recomendacao = tk.StringVar(value="")
-        ttk.Label(pai, textvariable=self.recomendacao, font=FONTE_MEDIA,
-                  foreground=CORES["azul"], wraplength=680).pack(anchor="w")  # fmt: skip
-
-    def _graficos(self, pai: ttk.Frame) -> None:
-        self.figura = Figure(figsize=(9, 3.2), dpi=90)
-        self.eixo_espectro = self.figura.add_subplot(1, 2, 1)
-        self.eixo_pacotes = self.figura.add_subplot(1, 2, 2)
-        self.tela = nova_tela(self.figura, pai)
-        self._eixos_vazios()
-
-    def _eixos_vazios(self) -> None:
-        self.eixo_espectro.clear()
-        self.eixo_espectro.set_title("Espectro")
-        self.eixo_espectro.set_xlabel("kHz em relação ao centro")
-        self.eixo_pacotes.clear()
-        self.eixo_pacotes.set_title("Pacotes aceitos por segundo")
-        self.eixo_pacotes.set_xlabel("s")
-        self.figura.tight_layout()
-        self.tela.draw_idle()
-
-    def _mensagem(self, pai: ttk.Frame) -> None:
-        caixa = ttk.LabelFrame(pai, text="Mensagem recebida (arquivo remontado)", padding=4)
-        caixa.pack(fill="x")
-        self.texto_mensagem = tk.Text(caixa, height=7, font=("Consolas", 9), state="disabled")
-        self.texto_mensagem.pack(fill="x")
-
-    def _trocar_prova(self) -> None:
-        prova_ = self.prova.get()
-        self.lista_perfil.configure(values=painel.PERFIS_DA_PROVA[prova_])
-        self.perfil.set(painel.PERFIL_PADRAO[prova_])
-        self.ganho.set(painel.GANHO_RX_PADRAO_DB[prova_])
-
-    def _argumentos(self, teste: bool, captura: Path | None = None) -> list[str] | None:
-        try:
-            return painel.PedidoRx(
-                prova=self.prova.get(), perfil=self.perfil.get(), ganho_db=float(self.ganho.get()),
-                teste=teste, posicao=self.posicao.get().strip() or None,
-                distancia_m=numero_ou_none(self.distancia.get()),
-                deslocamento_hz=numero_ou_none(self.deslocamento.get()), captura=captura,
-            ).argumentos()  # fmt: skip
-        except (ValueError, tk.TclError) as erro:
-            messagebox.showerror("RX", str(erro))
-            return None
-
-    def _receber(self, teste: bool) -> None:
-        argumentos = self._argumentos(teste)
-        if argumentos is None or not self._pode_comecar():
-            return
-        segundos = painel.GRAVACAO_TESTE_S if teste else painel.GRAVACAO_PROVA_S
-        self.pasta_saida = pasta_de_hoje()
-        self._rodar("prova_rx.py", argumentos, f"GRAVANDO {segundos:g} s", segundos)
-
-    def _reprocessar(self) -> None:
-        caminho = filedialog.askopenfilename(title="Gravação (.npy)", initialdir=pasta_de_hoje(),
-                                             filetypes=[("Gravação IQ", "*.npy")])  # fmt: skip
-        if not caminho or not self._pode_comecar():
-            return
-        captura = Path(caminho)
-        argumentos = self._argumentos(False, captura)
-        if argumentos is None:
-            return
-        self.pasta_saida = captura.parent
-        self._rodar(
-            "prova_rx.py", [*argumentos, "--pasta", str(captura.parent)], "DECODIFICANDO", None
-        )
-
-    def _escolher_canal(self) -> None:
-        if self._pode_comecar():
-            self.pasta_saida = None
-            self._rodar(
-                "escolher_canal.py", ["--perfil", "prova-b"], "OUVINDO O CANAL (10 s)", 10.0
-            )
-
-    def _pode_comecar(self) -> bool:
-        if self.execucao.rodando:
-            messagebox.showwarning("RX", "Já tem uma gravação em andamento. Use Parar antes.")
-            return False
-        self.ao_vivo_ligado = self.ao_vivo.is_set()
-        return True
-
-    def _rodar(
-        self, script: str, argumentos: list[str], aviso: str, segundos: float | None
-    ) -> None:
-        salvar_preferencias(**{f"ganho_rx_{self.prova.get()}": float(self.ganho.get())})
-        self.relatorio = None
-        self.aviso.mostrar(aviso, "vermelho")
-        self.fim_previsto = None if segundos is None else datetime.now().timestamp() + segundos
-        espera = ESPERA_RTL_MS if self.ao_vivo_ligado else 0
-        self.ao_vivo.clear()  # o RTL só atende um programa por vez
-        self.after(espera, lambda: self.execucao.iniciar(script, argumentos))
-        self.after(espera + INTERVALO_MS, self._acompanhar)
-
-    def _parar(self) -> None:
-        self.ao_vivo.clear()
-        self.execucao.parar()
-        self.fim_previsto = None
-        self.relogio.set("")
-        self.aviso.mostrar("Parado", "cinza")
-
-    def _abrir_pasta(self) -> None:
-        pasta = self.pasta_saida or pasta_de_hoje()
-        pasta.mkdir(parents=True, exist_ok=True)
-        os.startfile(pasta)  # noqa: S606 (pasta do projeto)
-
-    def _acompanhar(self) -> None:
-        for linha in self.execucao.novas_linhas():
-            if linha is None:
-                self._terminou()
-                return
-            escrever(self.registro, linha)
-            self._etapa(linha)
-        if self.fim_previsto is not None:
-            falta = self.fim_previsto - datetime.now().timestamp()
-            self.relogio.set(f"faltam {falta:.0f} s" if falta > 0 else "")
-        self.after(INTERVALO_MS, self._acompanhar)
-
-    def _etapa(self, linha: str) -> None:
-        etapa = painel.etapa_do_rx(linha)
-        if etapa == "decodificando":
-            self.fim_previsto = None
-            self.relogio.set("")
-            self.aviso.mostrar("DECODIFICANDO (1 a 3 min)...", "azul")
-        elif etapa == "relatorio":
-            self.relatorio = painel.caminho_do_relatorio(linha)
-        elif etapa == "erro":
-            self.aviso.mostrar("ERRO: veja o registro ao lado", "vermelho")
-
-    def _terminou(self) -> None:
-        self.fim_previsto = None
-        self.relogio.set("")
-        if self.relatorio is None:
-            ok = self.execucao.processo is not None and self.execucao.processo.returncode == 0
-            self.aviso.mostrar("Concluído: veja o registro" if ok else "TERMINOU COM ERRO",
-                               "verde" if ok else "vermelho")  # fmt: skip
-            return
-        try:
-            resultado = painel.ler_resultado(self.relatorio)
-        except (OSError, ValueError, KeyError) as erro:
-            self.aviso.mostrar(f"Não consegui ler o resultado: {erro}", "vermelho")
-            return
-        self._mostrar(resultado)
-
-    def _mostrar(self, r: painel.Resultado) -> None:
-        veredito = (
-            r.veredito if len(r.veredito) < AVISO_MAX else r.veredito[: AVISO_MAX - 3] + "..."
-        )
-        self.aviso.mostrar(veredito, "verde" if r.passou else "vermelho")
-        for rotulo, valor in r.cartoes.items():
-            if rotulo in self.cartoes:
-                self.cartoes[rotulo].set(valor)
-        self.recomendacao.set(
-            f"Recomendação pelo sinal medido: {r.recomendacao}" if r.recomendacao else ""
-        )
-        self._grafico_de_pacotes(r.por_segundo)
-        self._mostrar_mensagem(r.arquivo_recebido)
-        if r.captura is not None:
-            threading.Thread(target=self._espectro_da_captura, args=(r,), daemon=True).start()
-
-    def _grafico_de_pacotes(self, por_segundo: list[int]) -> None:
-        self.eixo_pacotes.clear()
-        self.eixo_pacotes.bar(range(len(por_segundo)), por_segundo, width=1.0, color=CORES["azul"])
-        self.eixo_pacotes.set_title("Pacotes aceitos por segundo")
-        self.eixo_pacotes.set_xlabel("segundos desde o primeiro pacote")
-        self.eixo_pacotes.grid(alpha=0.3)
-        self.figura.tight_layout()
-        self.tela.draw_idle()
-
-    def _mostrar_mensagem(self, arquivo: Path | None) -> None:
-        self.texto_mensagem.configure(state="normal")
-        self.texto_mensagem.delete("1.0", "end")
-        if arquivo is None:
-            self.texto_mensagem.insert("end", "nenhum pacote recebido")
-        else:
-            p = painel.previa_do_arquivo(arquivo)
-            cabecalho = f"{arquivo.name}: {p.tamanho:,} bytes".replace(",", ".")
-            texto = f"{cabecalho}\nSHA-256 {p.sha256}\n" + "\n".join(p.hexa)
-            self.texto_mensagem.insert("end", texto)
-        self.texto_mensagem.configure(state="disabled")
-
-    def _espectro_da_captura(self, r: painel.Resultado) -> None:
-        perfil = config.perfil(r.perfil)
-        x = np.load(r.captura, mmap_mode="r") if r.captura else np.zeros(1)
-        meio = len(x) // 2
-        trecho = np.asarray(x[meio : meio + int(TRECHO_ESPECTRO_S * perfil.taxa_sps)])
-        f, p = signal.welch(trecho, perfil.taxa_sps, nperseg=4096, return_onesided=False)
-        self.after(0, lambda: self._desenhar_espectro(f, p, r.limites_banda_khz, "do ensaio"))
-
-    def _desenhar_espectro(self, f: Any, p: Any, limites: list[float], origem: str) -> None:
-        f, p = np.fft.fftshift(f), np.fft.fftshift(p)
-        self.eixo_espectro.clear()
-        self.eixo_espectro.plot(f / 1e3, 10 * np.log10(p + 1e-20), lw=0.7, color=CORES["azul"])
-        for v in limites:
-            self.eixo_espectro.axvline(v, color=CORES["laranja"], ls="--", lw=1)
-        self.eixo_espectro.set_title(f"Espectro {origem}")
-        self.eixo_espectro.set_xlabel("kHz em relação ao centro")
-        self.eixo_espectro.grid(alpha=0.3)
-        self.figura.tight_layout()
-        self.tela.draw_idle()
-
-    def _alternar_ao_vivo(self) -> None:
-        if self.ao_vivo.is_set():
-            self.ao_vivo.clear()
-            self.aviso.mostrar("Espectro ao vivo desligado", "cinza")
-            return
-        if self.execucao.rodando:
-            messagebox.showwarning("RX", "O RTL está gravando agora.")
-            return
-        self.ao_vivo.set()
-        self.aviso.mostrar("ESPECTRO AO VIVO (desligue antes de gravar)", "azul")
-        threading.Thread(
-            target=self._laco_ao_vivo, args=(float(self.ganho.get()),), daemon=True
-        ).start()
-
-    def _laco_ao_vivo(self, ganho_db: float) -> None:
+    def _laco(self, perfil_nome: str, ganho_db: float) -> None:
         from sdrlink.hw import rtl_rx  # noqa: PLC0415 (librtlsdr só quando precisa)
 
-        perfil = config.perfil(self.perfil.get())
+        perfil = config.perfil(perfil_nome)
         cfg = rtl_rx.ConfigRtl(perfil.lo_hz, perfil.taxa_sps, ganho_db)
-        for _ in range(ESPECTRO_AO_VIVO_MAX):
-            if not self.ao_vivo.is_set():
+        for _ in range(QUADROS_AO_VIVO_MAX):
+            if not self.ligado.is_set():
                 return
             try:
                 captura = rtl_rx.capturar(cfg, 2 * rtl_rx.AMOSTRAS_POR_LEITURA)
             except RuntimeError as erro:
-                self.after(0, self._erro_ao_vivo, str(erro))
-                self.ao_vivo.clear()
+                self.erro = str(erro)
+                self.ligado.clear()
                 return
-            f, p = signal.welch(
-                captura.amostras, perfil.taxa_sps, nperseg=2048, return_onesided=False
-            )
-            nivel = rtl_rx.nivel_eficaz_dbfs(captura.amostras)
-            self.after(0, self._quadro_ao_vivo, f, p, nivel)
+            f, db = painel.espectro_resumido(captura.amostras, perfil.taxa_sps)
+            self.quadro = {
+                "f_khz": f, "db": db, "hora": time.time(), "perfil": perfil.nome,
+                "nivel_dbfs": round(rtl_rx.nivel_eficaz_dbfs(captura.amostras), 1),
+                "saturadas": round(100 * rtl_rx.fracao_saturada(captura.amostras), 3),
+                "sinal_khz": _faixa_do_sinal(perfil),
+            }  # fmt: skip
 
-    def _erro_ao_vivo(self, erro: str) -> None:
-        self.aviso.mostrar(f"RTL: {erro}"[:AVISO_MAX], "vermelho")
 
-    def _quadro_ao_vivo(self, f: Any, p: Any, nivel: float) -> None:
-        if not self.ao_vivo.is_set():
+def _faixa_do_sinal(perfil: config.Perfil) -> list[float]:
+    """Onde o sinal do perfil deve aparecer, em kHz do centro (deslocamento ± meia banda)."""
+    meia = perfil.taxa_sps / perfil.sps * (1 + perfil.beta) / 2
+    return [
+        round((perfil.deslocamento_hz - meia) / 1e3, 1),
+        round((perfil.deslocamento_hz + meia) / 1e3, 1),
+    ]
+
+
+class Estado:
+    """O que o servidor guarda entre um pedido e outro."""
+
+    def __init__(self) -> None:
+        """Sem tarefa e com o espectro desligado."""
+        self.tarefa: Tarefa | None = None
+        self.ao_vivo = AoVivo()
+        self.trava = threading.Lock()
+
+    def iniciar(
+        self, tipo: str, script: str, argumentos: list[str], duracao_s: float = 0.0
+    ) -> None:
+        """Começa uma tarefa, se nenhuma outra estiver rodando.
+
+        Raises:
+            RuntimeError: já tem uma tarefa rodando.
+        """
+        with self.trava:
+            if self.tarefa is not None and self.tarefa.rodando:
+                raise RuntimeError(f"já está rodando: {self.tarefa.script}. Use Parar antes.")
+            if tipo in ("rx", "canal", "calibracao") and self.ao_vivo.desligar():
+                time.sleep(ESPERA_RTL_S)  # o RTL só atende um programa por vez
+            self.tarefa = Tarefa(tipo, script, argumentos, duracao_s)
+
+
+ESTADO = Estado()
+
+
+def escolher_arquivo_nativo() -> str:
+    """Abre a janela de arquivos do Windows (num processo à parte) e devolve o caminho escolhido."""
+    codigo = (
+        "import tkinter as tk; from tkinter import filedialog; r = tk.Tk(); r.withdraw(); "
+        "r.attributes('-topmost', True); print(filedialog.askopenfilename("
+        "title='Arquivo do professor'))"
+    )
+    r = subprocess.run(  # noqa: S603 (o próprio python, com código fixo)
+        [sys.executable, "-c", codigo], capture_output=True, text=True, check=False, timeout=600
+    )
+    return r.stdout.strip()
+
+
+def _texto(dados: dict[str, Any], chave: str) -> str | None:
+    valor = dados.get(chave)
+    return None if valor in (None, "") else str(valor)
+
+
+def _numero(dados: dict[str, Any], chave: str) -> float | None:
+    valor = dados.get(chave)
+    return None if valor in (None, "") else float(str(valor).replace(",", "."))
+
+
+# ---------------------------------------------------------------------------
+# Rotas: cada uma recebe o pedido (JSON ou parâmetros da URL) e devolve JSON
+# ---------------------------------------------------------------------------
+
+
+def rota_estado(_: Manipulador, q: dict[str, Any]) -> dict[str, Any]:
+    """Tudo o que a página mostra no topo e nas faixas de estado."""
+    tarefa = ESTADO.tarefa
+    try:
+        ppm: int | None = config.correcao_rtl_ppm_padrao()
+    except (OSError, ValueError):
+        ppm = None
+    return {
+        "preferencias": ler_preferencias(),
+        "versao": versao_do_codigo(),
+        "pasta_hoje": painel.relativo(pasta_de_hoje(), RAIZ) if pasta_de_hoje().exists()
+        else f"dados/prova/{datetime.now():%Y%m%d}",
+        "correcao_ppm": ppm,
+        "tarefa": None if tarefa is None else tarefa.em_json(int(q.get("desde", 0) or 0)),
+        "ao_vivo": ESTADO.ao_vivo.ligado.is_set(),
+        "ao_vivo_erro": ESTADO.ao_vivo.erro,
+        "perfis": painel.PERFIS_DA_PROVA,
+        "ganho_rx_padrao": painel.GANHO_RX_PADRAO_DB,
+    }  # fmt: skip
+
+
+def rota_preferencias(_: Manipulador, dados: dict[str, Any]) -> dict[str, Any]:
+    """Guarda papel, Pluto, arquivo e ganhos."""
+    return salvar_preferencias(dados)
+
+
+def rota_plutos(_: Manipulador, __: dict[str, Any]) -> dict[str, Any]:
+    """Os endereços em que um Pluto respondeu agora."""
+    from sdrlink.hw import pluto_tx  # noqa: PLC0415 (libiio só quando precisa)
+
+    candidatos = [pluto_tx.URI_PADRAO, *pluto_tx.plutos_encontrados()]
+    respondem = [u for u in dict.fromkeys(candidatos) if pluto_tx.pluto_responde(u)]
+    if respondem:
+        salvar_preferencias({"uri": respondem[0]})
+    return {"respondem": respondem}
+
+
+def rota_escolher_arquivo(_: Manipulador, __: dict[str, Any]) -> dict[str, Any]:
+    """A janela de arquivos do Windows, para o arquivo do professor."""
+    caminho = escolher_arquivo_nativo()
+    if caminho:
+        salvar_preferencias({"arquivo": caminho})
+    return {"arquivo": caminho, "info": _info_arquivo(caminho)}
+
+
+def _info_arquivo(caminho: str) -> dict[str, Any] | None:
+    arquivo = Path(caminho) if caminho else None
+    if arquivo is None or not arquivo.is_file():
+        return None
+    tamanho = arquivo.stat().st_size
+    return {"nome": arquivo.name, "tamanho": tamanho,
+            "pacotes": -(-tamanho // TAMANHO_PAYLOAD)}  # fmt: skip
+
+
+def rota_info_arquivo(_: Manipulador, q: dict[str, Any]) -> dict[str, Any]:
+    """Tamanho e pacotes de um arquivo (para a página mostrar ao lado do nome)."""
+    return {"info": _info_arquivo(str(q.get("caminho", "")))}
+
+
+def rota_tx(_: Manipulador, d: dict[str, Any]) -> dict[str, Any]:
+    """Começa o prova_tx.py (teste rápido de 15 s ou a transmissão de 60 s)."""
+    teste = bool(d.get("teste"))
+    pedido = painel.PedidoTx(
+        arquivo=Path(str(d.get("arquivo", ""))), prova=str(d["prova"]), perfil=str(d["perfil"]),
+        ganho_db=_numero(d, "ganho_db") or painel.GANHO_TX_MAXIMO_DB, uri=_texto(d, "uri"),
+        teste=teste, deslocamento_hz=_numero(d, "deslocamento_hz"),
+    )  # fmt: skip
+    if not pedido.arquivo.is_file():
+        raise ValueError("escolha o arquivo do professor primeiro (Configuração)")
+    duracao = painel.DURACAO_TESTE_S if teste else painel.DURACAO_PROVA_S
+    ESTADO.iniciar("tx", "prova_tx.py", pedido.argumentos(), duracao)
+    return {"ok": True}
+
+
+def rota_rx(_: Manipulador, d: dict[str, Any]) -> dict[str, Any]:
+    """Começa o prova_rx.py: grava e decodifica (ou reprocessa uma gravação)."""
+    teste = bool(d.get("teste"))
+    captura = _texto(d, "captura")
+    pedido = painel.PedidoRx(
+        prova=str(d["prova"]), perfil=str(d["perfil"]),
+        ganho_db=_numero(d, "ganho_db") or painel.GANHO_RX_PADRAO_DB[str(d["prova"])],
+        teste=teste, posicao=_texto(d, "posicao"), distancia_m=_numero(d, "distancia_m"),
+        deslocamento_hz=_numero(d, "deslocamento_hz"),
+        captura=None if captura is None else RAIZ / captura,
+    )  # fmt: skip
+    argumentos = pedido.argumentos()
+    if pedido.captura is not None:
+        argumentos += ["--pasta", str(pedido.captura.parent)]
+    duracao = painel.GRAVACAO_TESTE_S if teste else painel.GRAVACAO_PROVA_S
+    ESTADO.iniciar("rx", "prova_rx.py", argumentos, 0.0 if captura else duracao)
+    return {"ok": True}
+
+
+def rota_canal(_: Manipulador, __: dict[str, Any]) -> dict[str, Any]:
+    """Começa o escolher_canal.py (prova B, com o Pluto parado)."""
+    ESTADO.iniciar("canal", "escolher_canal.py", ["--perfil", "prova-b"], 10.0)
+    return {"ok": True}
+
+
+def rota_tom(_: Manipulador, d: dict[str, Any]) -> dict[str, Any]:
+    """Começa o tom de calibração no Pluto."""
+    duracao = _numero(d, "duracao_s") or 120.0
+    argumentos = ["--freq-tom-hz", f"{_numero(d, 'freq_tom_hz') or TOM_PADRAO_HZ:.0f}",
+                  "--duracao-s", f"{duracao:g}"]  # fmt: skip
+    if _texto(d, "uri"):
+        argumentos += ["--uri", str(d["uri"])]
+    ESTADO.iniciar("tom", "transmitir_tom.py", argumentos, duracao)
+    return {"ok": True}
+
+
+def rota_calibrar(_: Manipulador, d: dict[str, Any]) -> dict[str, Any]:
+    """Começa o calibrar_rtl.py (com o tom do outro PC no ar)."""
+    argumentos = ["--freq-tom-hz", f"{_numero(d, 'freq_tom_hz') or TOM_PADRAO_HZ:.0f}",
+                  "--minutos-ligado", f"{_numero(d, 'minutos_ligado') or 10:g}"]  # fmt: skip
+    ESTADO.iniciar("calibracao", "calibrar_rtl.py", argumentos, 0.0)
+    return {"ok": True}
+
+
+def rota_aplicar_calibracao(_: Manipulador, d: dict[str, Any]) -> dict[str, Any]:
+    """Grava a correção medida no configs/rtl.toml."""
+    ppm = int(_numero(d, "ppm") or 0)
+    nota = f"medido pelo painel em {datetime.now():%d/%m/%Y %H:%M}"
+    painel.aplicar_correcao_ppm(RAIZ / "configs" / "rtl.toml", ppm, nota)
+    return {"ok": True, "correcao_ppm": config.correcao_rtl_ppm_padrao()}
+
+
+def rota_ambiente(_: Manipulador, __: dict[str, Any]) -> dict[str, Any]:
+    """Começa o diagnóstico do ambiente (Python, bibliotecas, rádios)."""
+    ESTADO.iniciar("ambiente", "verificar_ambiente.py", [], 0.0)
+    return {"ok": True}
+
+
+def rota_parar(_: Manipulador, __: dict[str, Any]) -> dict[str, Any]:
+    """Para a tarefa e o espectro ao vivo."""
+    ESTADO.ao_vivo.desligar()
+    if ESTADO.tarefa is not None:
+        ESTADO.tarefa.parar()
+    return {"ok": True}
+
+
+def rota_ao_vivo(_: Manipulador, d: dict[str, Any]) -> dict[str, Any]:
+    """Liga ou desliga o espectro ao vivo."""
+    if not d.get("ligar"):
+        ESTADO.ao_vivo.desligar()
+        return {"ligado": False}
+    if ESTADO.tarefa is not None and ESTADO.tarefa.rodando and ESTADO.tarefa.tipo != "tx":
+        raise RuntimeError("o RTL está ocupado com uma gravação")
+    ESTADO.ao_vivo.ligar(str(d.get("perfil", "prova-a")), _numero(d, "ganho_db") or 30.0)
+    return {"ligado": True}
+
+
+def rota_quadro_ao_vivo(_: Manipulador, __: dict[str, Any]) -> dict[str, Any]:
+    """O último espectro capturado ao vivo."""
+    return {"quadro": ESTADO.ao_vivo.quadro, "ligado": ESTADO.ao_vivo.ligado.is_set(),
+            "erro": ESTADO.ao_vivo.erro}  # fmt: skip
+
+
+def rota_ensaios(_: Manipulador, __: dict[str, Any]) -> dict[str, Any]:
+    """Todos os ensaios gravados, os mais novos primeiro."""
+    return {"ensaios": painel.listar_ensaios(RAIZ / "dados" / "prova", RAIZ)}
+
+
+def rota_resultado(_: Manipulador, q: dict[str, Any]) -> dict[str, Any]:
+    """Um ensaio completo: cartões, veredito, gráficos e a mensagem recebida."""
+    relatorio = painel.caminho_seguro(RAIZ, str(q["relatorio"]))
+    resultado = painel.ler_resultado(relatorio)
+    saida = painel.resultado_em_json(resultado, RAIZ)
+    if resultado.captura is not None:
+        perfil = config.perfil(resultado.perfil)
+        f, db = painel.espectro_da_captura(resultado.captura, perfil.taxa_sps)
+        saida["espectro"] = {"f_khz": f, "db": db}
+    saida["relatorio"] = painel.relativo(relatorio, RAIZ)
+    return saida
+
+
+def rota_posicoes(_: Manipulador, q: dict[str, Any]) -> dict[str, Any]:
+    """As posições da prova B de uma pasta, com o resultado e a distância já dada."""
+    pasta = RAIZ / str(q.get("pasta") or painel.relativo(pasta_de_hoje(), RAIZ))
+    posicoes = painel.posicoes_da_pasta(pasta) if pasta.is_dir() else []
+    alcance = pasta / "alcance.png"
+    return {
+        "pasta": painel.relativo(pasta, RAIZ) if pasta.exists() else str(q.get("pasta", "")),
+        "posicoes": [{"nome": n, "passou": p, "distancia_m": d} for n, p, d in posicoes],
+        "figura": painel.relativo(alcance, RAIZ) if alcance.is_file() else None,
+    }  # fmt: skip
+
+
+def rota_alcance(_: Manipulador, d: dict[str, Any]) -> dict[str, Any]:
+    """Começa o relatorio_alcance.py com as distâncias digitadas."""
+    pasta = RAIZ / str(d["pasta"])
+    pares = [f"{nome}={valor}" for nome, valor in dict(d.get("distancias") or {}).items()
+             if str(valor).strip()]  # fmt: skip
+    argumentos = [str(pasta), "--distancias", *pares] if pares else [str(pasta)]
+    ESTADO.iniciar("alcance", "relatorio_alcance.py", argumentos, 0.0)
+    return {"ok": True}
+
+
+def rota_imagens(_: Manipulador, __: dict[str, Any]) -> dict[str, Any]:
+    """As figuras do projeto, em grupos."""
+    return {"grupos": painel.listar_imagens(RAIZ)}
+
+
+ROTAS_GET: dict[str, Rota] = {
+    "/api/estado": rota_estado, "/api/quadro_ao_vivo": rota_quadro_ao_vivo,
+    "/api/ensaios": rota_ensaios, "/api/resultado": rota_resultado,
+    "/api/posicoes": rota_posicoes, "/api/imagens": rota_imagens,
+    "/api/info_arquivo": rota_info_arquivo,
+}  # fmt: skip
+ROTAS_POST: dict[str, Rota] = {
+    "/api/preferencias": rota_preferencias, "/api/plutos": rota_plutos,
+    "/api/escolher_arquivo": rota_escolher_arquivo, "/api/tx": rota_tx, "/api/rx": rota_rx,
+    "/api/canal": rota_canal, "/api/tom": rota_tom, "/api/calibrar": rota_calibrar,
+    "/api/aplicar_calibracao": rota_aplicar_calibracao, "/api/ambiente": rota_ambiente,
+    "/api/parar": rota_parar, "/api/ao_vivo": rota_ao_vivo, "/api/alcance": rota_alcance,
+}  # fmt: skip
+
+
+class Manipulador(BaseHTTPRequestHandler):
+    """Atende a página: arquivos estáticos, arquivos do projeto e a API em JSON."""
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 (assinatura da base)
+        """Silencioso: a página pergunta o estado duas vezes por segundo."""
+
+    def do_GET(self) -> None:
+        """Página, arquivos estáticos, arquivos do projeto ou API."""
+        url = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if url.path in ROTAS_GET:
+            self._api(ROTAS_GET[url.path], q)
+        elif url.path == "/arquivo":
+            self._arquivo_do_projeto(str(q.get("c", "")))
+        else:
+            self._estatico(url.path)
+
+    def do_POST(self) -> None:
+        """API que muda alguma coisa (começa tarefa, guarda preferência...)."""
+        url = urlparse(self.path)
+        tamanho = int(self.headers.get("Content-Length") or 0)
+        try:
+            dados = json.loads(self.rfile.read(tamanho) or b"{}")
+        except ValueError:
+            dados = {}
+        rota = ROTAS_POST.get(url.path)
+        if rota is None:
+            self._responder(HTTPStatus.NOT_FOUND, {"erro": "rota desconhecida"})
             return
-        self._desenhar_espectro(f, p, [], f"ao vivo (nível {nivel:.1f} dBFS; alvo -20 a -12)")
+        self._api(rota, dados if isinstance(dados, dict) else {})
+
+    def _api(self, rota: Rota, dados: dict[str, Any]) -> None:
+        try:
+            self._responder(HTTPStatus.OK, rota(self, dados))
+        except (ValueError, KeyError, RuntimeError, OSError) as erro:
+            self._responder(HTTPStatus.BAD_REQUEST, {"erro": str(erro)})
+
+    def _responder(self, status: HTTPStatus, corpo: Any) -> None:
+        dados = json.dumps(corpo, ensure_ascii=False, default=_para_json).encode("utf-8")
+        self._enviar(status, dados, "application/json; charset=utf-8")
+
+    def _enviar(self, status: HTTPStatus, dados: bytes, tipo: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", tipo)
+        self.send_header("Content-Length", str(len(dados)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(dados)
+
+    def _estatico(self, caminho: str) -> None:
+        nome = "index.html" if caminho in ("", "/") else caminho.lstrip("/")
+        arquivo = (WEB / nome).resolve()
+        if not arquivo.is_relative_to(WEB.resolve()) or not arquivo.is_file():
+            self._enviar(HTTPStatus.NOT_FOUND, b"nao encontrado", "text/plain")
+            return
+        tipo = mimetypes.guess_type(arquivo.name)[0] or "application/octet-stream"
+        texto = tipo.startswith("text") or tipo.endswith("javascript")
+        self._enviar(
+            HTTPStatus.OK, arquivo.read_bytes(), f"{tipo}; charset=utf-8" if texto else tipo
+        )
+
+    def _arquivo_do_projeto(self, pedido: str) -> None:
+        try:
+            arquivo = painel.caminho_seguro(RAIZ, pedido)
+        except (PermissionError, FileNotFoundError) as erro:
+            self._enviar(HTTPStatus.NOT_FOUND, str(erro).encode("utf-8"), "text/plain")
+            return
+        tipo = mimetypes.guess_type(arquivo.name)[0] or "application/octet-stream"
+        self._enviar(HTTPStatus.OK, arquivo.read_bytes(), tipo)
 
 
-class AbaAlcance(ttk.Frame):
-    """Prova B: as posições gravadas, as distâncias e o relatório de alcance."""
+def _para_json(valor: Any) -> Any:
+    if isinstance(valor, Path):
+        return str(valor)
+    if isinstance(valor, np.generic):
+        return valor.item()
+    raise TypeError(f"não serializável: {type(valor)}")
 
-    def __init__(self, pai: tk.Misc) -> None:
-        """Monta a aba vazia; Atualizar lê as posições da pasta de hoje."""
-        super().__init__(pai, padding=10)
-        self.execucao = Execucao()
-        self.pasta = tk.StringVar(value=str(pasta_de_hoje()))
-        self.distancias: dict[str, tk.StringVar] = {}
-        self.resumo = tk.StringVar(value="")
-        topo = ttk.Frame(self)
-        topo.pack(fill="x")
-        ttk.Label(topo, text="Pasta da prova:").pack(side="left")
-        ttk.Entry(topo, textvariable=self.pasta, width=70).pack(side="left", padx=4)
-        ttk.Button(topo, text="Atualizar posições", command=self._atualizar).pack(side="left")
-        self.tabela = ttk.Frame(self, padding=(0, 8))
-        self.tabela.pack(fill="x")
-        ttk.Button(self, text="GERAR RELATÓRIO DE ALCANCE", command=self._gerar).pack(ipady=6)
-        ttk.Label(self, textvariable=self.resumo, font=FONTE_GRANDE).pack(pady=6)
-        self.figura = Figure(figsize=(9, 3.6), dpi=90)
-        self.tela = nova_tela(self.figura, self)
 
-    def _atualizar(self) -> None:
-        for filho in self.tabela.winfo_children():
-            filho.destroy()
-        self.distancias = {}
-        posicoes = painel.posicoes_da_pasta(Path(self.pasta.get()))
-        for coluna, titulo in enumerate(("Posição", "Resultado", "Distância (m)")):
-            ttk.Label(self.tabela, text=titulo, font=("Segoe UI", 10, "bold")).grid(
-                row=0, column=coluna, padx=8
-            )
-        for n, (nome, passou, distancia) in enumerate(posicoes, 1):
-            ttk.Label(self.tabela, text=nome).grid(row=n, column=0, padx=8)
-            cor = CORES["verde" if passou else "vermelho"]
-            texto = "PASSOU" if passou else "não passou"
-            ttk.Label(self.tabela, text=texto, foreground=cor).grid(row=n, column=1)
-            variavel = tk.StringVar(value="" if distancia is None else f"{distancia:g}")
-            ttk.Entry(self.tabela, textvariable=variavel, width=10).grid(row=n, column=2)
-            self.distancias[nome] = variavel
-        if not posicoes:
-            ttk.Label(self.tabela, text="nenhuma posição da prova B nesta pasta").grid(
-                row=1, column=0
-            )
-
-    def _gerar(self) -> None:
-        pares = [
-            f"{nome}={v.get().strip()}" for nome, v in self.distancias.items() if v.get().strip()
-        ]
-        argumentos = [self.pasta.get(), "--distancias", *pares] if pares else [self.pasta.get()]
-        self.execucao.iniciar("relatorio_alcance.py", argumentos)
-        self.after(INTERVALO_MS, self._acompanhar)
-
-    def _acompanhar(self) -> None:
-        for linha in self.execucao.novas_linhas():
-            if linha is None:
-                self._mostrar()
-                return
-            if linha.startswith("Maior distância validada"):
-                self.resumo.set(linha.replace("*", ""))
-        self.after(INTERVALO_MS, self._acompanhar)
-
-    def _mostrar(self) -> None:
-        imagem = Path(self.pasta.get()) / "alcance.png"
-        self.figura.clear()
-        if imagem.is_file():
-            eixo = self.figura.add_subplot(1, 1, 1)
-            eixo.imshow(matplotlib.image.imread(imagem))
-            eixo.axis("off")
-        self.tela.draw_idle()
+def criar_servidor(porta: int = PORTA_PADRAO) -> ThreadingHTTPServer:
+    """O servidor do painel, só neste computador."""
+    return ThreadingHTTPServer(("127.0.0.1", porta), Manipulador)
 
 
 def main() -> int:
-    """Abre a janela na aba TX (ou na RX com --rx)."""
-    janela = tk.Tk()
-    janela.title("SisCom: painel da prova (Pluto → RTL-SDR)")
-    janela.geometry("1300x860")
-    abas = ttk.Notebook(janela)
-    abas.pack(fill="both", expand=True)
-    tx, rx, alcance = AbaTx(abas), AbaRx(abas), AbaAlcance(abas)
-    abas.add(tx, text="  TX (Pluto)  ")
-    abas.add(rx, text="  RX (RTL-SDR)  ")
-    abas.add(alcance, text="  Alcance (prova B)  ")
-    if "--rx" in sys.argv:
-        abas.select(rx)  # type: ignore[no-untyped-call]
-
-    def fechar() -> None:
-        tx.execucao.parar()
-        rx._parar()
-        janela.destroy()
-
-    janela.protocol("WM_DELETE_WINDOW", fechar)
-    janela.mainloop()
+    """Sobe o servidor e abre o navegador."""
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    p.add_argument("--porta", type=int, default=PORTA_PADRAO)
+    p.add_argument("--sem-navegador", action="store_true")
+    args = p.parse_args()
+    servidor = criar_servidor(args.porta)
+    endereco = f"http://127.0.0.1:{args.porta}"
+    print(f"Painel da prova em {endereco}  (feche esta janela para encerrar)", flush=True)
+    if not args.sem_navegador:
+        threading.Timer(0.8, webbrowser.open, args=(endereco,)).start()
+    try:
+        servidor.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        rota_parar(None, {})  # type: ignore[arg-type]
+        servidor.server_close()
     return 0
 
 
