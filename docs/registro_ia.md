@@ -33,7 +33,6 @@ Este foi o primeiro pedido do projeto, que definiu o jeito de trabalhar até o f
 | 36 a 41 (02/12) | a ideia do Heitor de uma interface gráfica; depois, "deixar bonita, tema escuro verde, menu lateral"; potência total, alcance até falhar, o arquivo do professor numa pasta, TX e RX, ver a mensagem saindo, velocidade e distância ao vivo, e "se não passou, qual o motivo" | o painel web da prova com diagnóstico, log ao vivo, a mensagem no ar, a recepção ao vivo e a distância estimada pelo sinal | nos testes do painel: sem Pluto, o TX anunciava PRONTO antes de falhar (agora procura o Pluto antes); a faixa de estado encolhia; o log saía dobrado; um ensaio com 232 pacotes dizia "nenhuma causa clara" (ganhou a verificação do critério da prova) | ensaios simulados e o TX sem Pluto, pelo próprio painel |
 | 42 (02/12) | um relatório final de 20 a 25 páginas e este registro | este relatório e os prints do painel | | |
 
-## O que tiramos do uso da IA
+## Observação
 
 - **A IA acelerou muito o código, mas errou várias vezes.** Os erros foram pegos pelos testes, pelos mutantes e pelos ensaios no ar, nunca pela confiança na resposta. Por isso mantivemos o portão de qualidade e a regra de medir antes de afirmar.
-- **Nas partes sem hardware, demos autonomia à IA** para seguir a recomendação dela de bloco em bloco; o relatório de cada bloco dizia o que foi decidido e por quê, e nós revisávamos. **As decisões que dependiam da prova foram nossas:** o formato combinado com o professor, o procedimento de afastar o RX até falhar, a ideia da interface e a pergunta "por que não passou?", que virou o diagnóstico do painel.
