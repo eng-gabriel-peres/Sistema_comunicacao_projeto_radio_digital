@@ -1,5 +1,6 @@
 @echo off
-rem Painel da prova: dois cliques aqui (ou: painel.bat --rx para abrir na aba RX)
+rem Painel da prova: dois cliques aqui. Abre no navegador; feche esta janela para encerrar.
+title SisCom - painel da prova
 cd /d "%~dp0"
 set PYTHONPATH=%~dp0
-start "" ".venv\Scripts\pythonw.exe" scripts\painel.py %*
+".venv\Scripts\python.exe" scripts\painel.py %*

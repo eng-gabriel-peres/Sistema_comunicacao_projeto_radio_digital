@@ -1,0 +1,438 @@
+"use strict";
+/* Painel da prova: a página fala com o servidor local (scripts/painel.py) por JSON. */
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const PAGINAS = {
+  inicio: ["Início", "Visão geral e atalhos"],
+  "prova-a": ["Prova A · velocidade", "Na sala: TX na mesa do professor, RX no fundo"],
+  "prova-b": ["Prova B · alcance", "Área externa: metade do caminho (P1) e final (P2)"],
+  alcance: ["Relatório de alcance", "Goodput e PER por distância, e a maior distância validada"],
+  resultados: ["Resultados", "Cada ensaio com veredito, métricas, gráficos e a mensagem recebida"],
+  espectro: ["Espectro ao vivo", "O que o RTL está ouvindo agora"],
+  galeria: ["Galeria", "Todas as figuras geradas pelo projeto"],
+  calibracao: ["Calibração", "Erro de frequência do par Pluto + RTL"],
+  configuracao: ["Configuração", "Arquivo do professor, Pluto e diagnóstico"],
+  registro: ["Registro", "A saída completa dos scripts"],
+};
+const est = {
+  papel: "tx", perfilA: "prova-a", desde: 0, tarefa: null, prefs: {},
+  ensaios: [], filtro: "", aberto: null, aoVivo: false, pagina: "inicio",
+};
+
+/* ---------- utilidades ---------- */
+async function api(rota, corpo) {
+  const opcoes = corpo === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo),
+  };
+  const r = await fetch(rota, opcoes);
+  const dados = await r.json();
+  if (!r.ok) throw new Error(dados.erro || r.statusText);
+  return dados;
+}
+function avisar(texto, bom = false) {
+  const el = $("#aviso");
+  el.textContent = texto;
+  el.className = "aviso" + (bom ? " bom" : "");
+  clearTimeout(avisar.t);
+  avisar.t = setTimeout(() => el.classList.add("escondido"), 5000);
+}
+async function acao(rota, corpo, sucesso) {
+  try {
+    const r = await api(rota, corpo);
+    if (sucesso) avisar(sucesso, true);
+    return r;
+  } catch (e) {
+    avisar(e.message);
+    return null;
+  }
+}
+const num = (v) => (v === "" || v === null || v === undefined ? null : Number(String(v).replace(",", ".")));
+const url = (caminho) => "/arquivo?c=" + encodeURIComponent(caminho);
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+/* ---------- navegação e papel ---------- */
+function ir(pagina) {
+  est.pagina = pagina;
+  $$(".pagina").forEach((p) => p.classList.toggle("ativa", p.dataset.pagina === pagina));
+  $$("#menu a").forEach((a) => a.classList.toggle("ativo", a.dataset.ir === pagina));
+  const [t, s] = PAGINAS[pagina];
+  $("#titulo").textContent = t;
+  $("#subtitulo").textContent = s;
+  if (pagina === "resultados") carregarEnsaios();
+  if (pagina === "galeria") carregarGaleria();
+  if (pagina === "alcance") carregarPosicoes();
+  if (pagina === "calibracao") carregarCalibracao();
+}
+function aplicarPapel(papel, salvar = true) {
+  est.papel = papel;
+  document.body.classList.toggle("papel-tx", papel === "tx");
+  document.body.classList.toggle("papel-rx", papel === "rx");
+  $$("#papel button").forEach((b) => b.classList.toggle("ativo", b.dataset.papel === papel));
+  if (salvar) acao("/api/preferencias", { papel });
+}
+function escolherPerfilA(perfil) {
+  est.perfilA = perfil;
+  $$("#perfis-a button").forEach((b) => b.classList.toggle("ativo", b.dataset.perfil === perfil));
+}
+function escolherPosicao(p) {
+  $("#posicao-b").value = p;
+  $$("#posicoes-b button").forEach((b) => b.classList.toggle("ativo", b.dataset.posicao === p));
+}
+
+/* ---------- ações das provas ---------- */
+function pedidoTx(prova, teste) {
+  return {
+    arquivo: $("#arquivo").value.trim(), prova, perfil: prova === "a" ? est.perfilA : "prova-b",
+    ganho_db: num($("#ganho-tx").value) ?? 0, uri: $("#uri").value.trim(), teste,
+    deslocamento_hz: prova === "b" ? num($("#deslocamento-b").value) : null,
+  };
+}
+function pedidoRx(prova, teste) {
+  const b = prova === "b";
+  return {
+    prova, perfil: b ? "prova-b" : est.perfilA, teste,
+    ganho_db: num($(b ? "#ganho-rx-b" : "#ganho-rx-a").value),
+    posicao: b ? $("#posicao-b").value.trim() : null,
+    distancia_m: b ? num($("#distancia-b").value) : null,
+    deslocamento_hz: b ? num($("#deslocamento-b").value) : null,
+  };
+}
+async function executar(nome, prova) {
+  const rotas = {
+    "tx-teste": ["/api/tx", () => pedidoTx(prova, true)],
+    tx: ["/api/tx", () => pedidoTx(prova, false)],
+    "rx-teste": ["/api/rx", () => pedidoRx(prova, true)],
+    rx: ["/api/rx", () => pedidoRx(prova, false)],
+    canal: ["/api/canal", () => ({})],
+  };
+  const [rota, corpo] = rotas[nome];
+  if (nome.startsWith("rx") || nome === "canal") definirAoVivo(false, true);
+  await acao(rota, corpo());
+  atualizarEstado();
+}
+
+/* ---------- estado e faixa ---------- */
+const ROTULOS = {
+  tx: {
+    iniciando: ["info", "Preparando", "Abrindo o arquivo do professor"],
+    gerando: ["info", "Gerando o sinal", "Cerca de 1 minuto. O RX ainda não grava."],
+    pronto: ["pronto", "PRONTO · AVISE O RX PARA GRAVAR", "No ar em 10 segundos"],
+    no_ar: ["no-ar", "NO AR", "Transmitindo o arquivo do professor"],
+    concluido: ["sucesso", "Transmissão concluída", "O log do TX ficou na pasta de hoje"],
+  },
+  rx: {
+    iniciando: ["no-ar", "Gravando", "O RTL está gravando o ar"],
+    gravando: ["no-ar", "Gravando", "O RTL está gravando o ar"],
+    decodificando: ["info", "Decodificando", "Achando os quadros e conferindo o CRC (1 a 3 min)"],
+    resultado: ["info", "Montando o relatório", "Quase lá"],
+    concluido: ["sucesso", "Resultado pronto", "Veja em Resultados"],
+  },
+  canal: { _: ["info", "Ouvindo o canal", "10 s sem o TX, medindo os surtos de cada deslocamento"], concluido: ["sucesso", "Canal medido", "Veja os mais limpos na prova B"] },
+  tom: { _: ["no-ar", "Tom de calibração no ar", "O RX pode calibrar agora"], concluido: ["sucesso", "Tom encerrado", ""] },
+  calibracao: { _: ["info", "Calibrando o RTL", "Duas capturas do tom"], concluido: ["sucesso", "Calibração concluída", "Veja a correção medida"] },
+  alcance: { _: ["info", "Gerando o relatório de alcance", ""], concluido: ["sucesso", "Relatório de alcance pronto", ""] },
+  ambiente: { _: ["info", "Diagnóstico do ambiente", ""], concluido: ["sucesso", "Diagnóstico concluído", "Veja em Registro"] },
+};
+function desenharFaixa(t) {
+  const faixa = $("#faixa");
+  let [classe, titulo, detalhe] = ["ocioso", "Pronto para começar", "Escolha uma prova no menu."];
+  if (t) {
+    const mapa = ROTULOS[t.tipo] || {};
+    if (t.etapa === "erro") [classe, titulo, detalhe] = ["erro", "Terminou com erro", "Veja a saída em Registro"];
+    else if (t.etapa === "parado") [classe, titulo, detalhe] = ["ocioso", "Parado", "A tarefa foi interrompida"];
+    else [classe, titulo, detalhe] = mapa[t.etapa] || mapa._ || ["info", t.script, t.etapa];
+  }
+  faixa.className = "faixa " + classe;
+  $("#faixa-titulo").textContent = titulo;
+  $("#faixa-detalhe").textContent = detalhe;
+  const falta = t && t.rodando && t.falta_s !== null ? Math.ceil(t.falta_s) : null;
+  $("#faixa-contagem").textContent = falta === null ? "" : `${falta}s`;
+  const total = t && t.etapa === "pronto" ? 10 + t.duracao_s : t ? t.duracao_s : 0;
+  const fracao = falta === null || !total ? (t && !t.rodando && t.etapa === "concluido" ? 1 : 0) : 1 - falta / total;
+  $("#faixa-barra").style.width = `${Math.max(0, Math.min(1, fracao)) * 100}%`;
+  $("#botao-parar").disabled = !(t && t.rodando) && !est.aoVivo;
+}
+async function atualizarEstado() {
+  let e;
+  try {
+    e = await api(`/api/estado?desde=${est.desde}`);
+  } catch {
+    $("#faixa-titulo").textContent = "Sem conexão com o painel";
+    return;
+  }
+  est.prefs = e.preferencias;
+  $("#chip-versao").textContent = e.versao;
+  $("#chip-ppm").textContent = `RTL: ${e.correcao_ppm >= 0 ? "+" : ""}${e.correcao_ppm} ppm`;
+  $("#chip-pluto").textContent = `Pluto: ${e.preferencias.uri || "automático"}`;
+  $("#chip-pluto").classList.toggle("ok", !!e.preferencias.uri);
+  $("#pasta-hoje").textContent = e.pasta_hoje;
+  if (!$("#pasta-alcance").value) $("#pasta-alcance").value = e.pasta_hoje;
+  est.aoVivo = e.ao_vivo;
+  const t = e.tarefa;
+  if (t) {
+    if (t.total_linhas < est.desde) est.desde = 0;
+    if (t.linhas.length) {
+      const c = $("#console");
+      c.textContent += t.linhas.join("\n") + "\n";
+      c.scrollTop = c.scrollHeight;
+      if (t.tipo === "canal") $("#saida-canal").textContent += t.linhas.join("\n") + "\n";
+    }
+    est.desde = t.total_linhas;
+    if (est.tarefa && est.tarefa.rodando && !t.rodando) aoTerminar(t);
+  }
+  est.tarefa = t;
+  desenharFaixa(t);
+}
+function aoTerminar(t) {
+  if (t.tipo === "rx" && t.relatorio) {
+    abrirResultado(t.relatorio);
+    ir("resultados");
+  }
+  if (t.tipo === "calibracao") carregarCalibracao(t.correcao_ppm);
+  if (t.tipo === "alcance") carregarPosicoes(true);
+  if (t.tipo === "canal") $("#saida-canal").classList.remove("escondido");
+}
+
+/* ---------- gráficos em SVG ---------- */
+function eixos(largura, altura, m, xs, ys, rx, ry) {
+  let s = `<defs><linearGradient id="gradiente-verde" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#22c55e" stop-opacity=".35"/><stop offset="1" stop-color="#22c55e" stop-opacity="0"/></linearGradient></defs>`;
+  for (let i = 0; i <= 4; i++) {
+    const y = m.t + (i / 4) * (altura - m.t - m.b);
+    const v = ry[1] - (i / 4) * (ry[1] - ry[0]);
+    s += `<line class="grade" x1="${m.l}" x2="${largura - m.r}" y1="${y}" y2="${y}"/><text x="${m.l - 6}" y="${y + 4}" text-anchor="end">${v.toFixed(0)}</text>`;
+  }
+  for (let i = 0; i <= 5; i++) {
+    const x = m.l + (i / 5) * (largura - m.l - m.r);
+    const v = rx[0] + (i / 5) * (rx[1] - rx[0]);
+    s += `<text x="${x}" y="${altura - m.b + 16}" text-anchor="middle">${v.toFixed(0)}</text>`;
+  }
+  return s + `<line class="eixo" x1="${m.l}" x2="${largura - m.r}" y1="${altura - m.b}" y2="${altura - m.b}"/>`;
+}
+function grafico(el, xs, ys, opcoes = {}) {
+  const largura = el.clientWidth || 600, altura = el.clientHeight || 260;
+  const m = { l: 46, r: 14, t: 14, b: 30 };
+  if (!xs || !xs.length) { el.innerHTML = `<p class="mudo">sem dados</p>`; return; }
+  const rx = [Math.min(...xs), Math.max(...xs)];
+  const ry = opcoes.barras ? [0, Math.max(...ys) * 1.1 || 1] : [Math.min(...ys) - 3, Math.max(...ys) + 3];
+  const px = (x) => m.l + ((x - rx[0]) / (rx[1] - rx[0] || 1)) * (largura - m.l - m.r);
+  const py = (y) => m.t + (1 - (y - ry[0]) / (ry[1] - ry[0] || 1)) * (altura - m.t - m.b);
+  let s = eixos(largura, altura, m, xs, ys, rx, ry);
+  if (opcoes.faixa) s += `<rect class="faixa-sinal" x="${px(opcoes.faixa[0])}" y="${m.t}" width="${px(opcoes.faixa[1]) - px(opcoes.faixa[0])}" height="${altura - m.t - m.b}"/>`;
+  if (opcoes.barras) {
+    const w = Math.max(1, (largura - m.l - m.r) / xs.length - 1);
+    xs.forEach((x, i) => { s += `<rect class="barra" x="${px(x) - w / 2}" y="${py(ys[i])}" width="${w}" height="${py(0) - py(ys[i])}" rx="1"/>`; });
+  } else {
+    const pts = xs.map((x, i) => `${px(x).toFixed(1)},${py(ys[i]).toFixed(1)}`).join(" ");
+    s += `<polygon class="area" points="${px(xs[0])},${py(ry[0])} ${pts} ${px(xs[xs.length - 1])},${py(ry[0])}"/><polyline class="curva" points="${pts}"/>`;
+  }
+  (opcoes.marcas || []).forEach((v) => { s += `<line class="marca" x1="${px(v)}" x2="${px(v)}" y1="${m.t}" y2="${altura - m.b}"/>`; });
+  if (opcoes.rotuloX) s += `<text x="${largura - m.r}" y="${altura - 2}" text-anchor="end">${opcoes.rotuloX}</text>`;
+  el.innerHTML = `<svg viewBox="0 0 ${largura} ${altura}" preserveAspectRatio="none">${s}</svg>`;
+}
+
+/* ---------- resultados ---------- */
+async function carregarEnsaios() {
+  const r = await acao("/api/ensaios");
+  if (!r) return;
+  est.ensaios = r.ensaios;
+  desenharEnsaios();
+  if (!est.aberto && r.ensaios.length) abrirResultado(r.ensaios[0].relatorio);
+  desenharInicio();
+}
+function desenharEnsaios() {
+  const lista = est.ensaios.filter((e) => !est.filtro || e.prova === est.filtro);
+  $("#ensaios").innerHTML = lista.map((e) => `
+    <div class="ensaio ${e.relatorio === est.aberto ? "ativo" : ""}" data-relatorio="${esc(e.relatorio)}">
+      <span class="selo ${e.passou ? "sim" : "nao"}"></span>
+      <b>${esc(e.nome)}</b>
+      <span class="valor">${e.goodput_kbps} kbit/s</span>
+      <small>Prova ${e.prova.toUpperCase()} · ${esc(e.perfil)}${e.posicao ? " · " + esc(e.posicao) : ""} · ${new Date(e.quando * 1000).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</small>
+    </div>`).join("") || `<p class="mudo">Nenhum ensaio gravado.</p>`;
+}
+async function abrirResultado(relatorio) {
+  est.aberto = relatorio;
+  desenharEnsaios();
+  $("#painel-resultado").innerHTML = `<div class="cartao vazio">Carregando o ensaio…</div>`;
+  const r = await acao("/api/resultado?relatorio=" + encodeURIComponent(relatorio));
+  if (!r) return;
+  desenharResultado(r);
+  if (r.prova === "a" && /--perfil (\S+)/.test(r.recomendacao)) mostrarRecomendacao(r.recomendacao);
+}
+function desenharResultado(r) {
+  const c = r.cartoes;
+  const principais = ["Goodput", "PER", "Pacotes recebidos"];
+  const classe = (k) => (k === "PER" && !r.passou ? "kpi ruim" : principais.includes(k) ? "kpi principal" : "kpi");
+  const kpis = Object.entries(c).map(([k, v]) => `<div class="${classe(k)}"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join("");
+  const p = r.previa;
+  $("#painel-resultado").innerHTML = `
+    <div class="veredito ${r.passou ? "sim" : "nao"}">
+      <div><strong>${r.passou ? "PASSA" : "NÃO PASSA"}</strong><p>${esc(r.veredito)}</p></div>
+      <div class="etiqueta">Prova ${r.prova.toUpperCase()}<br>${esc(r.perfil)}<br>${esc(r.relatorio.split("/").pop().replace("_relatorio.md", ""))}</div>
+    </div>
+    ${r.recomendacao ? `<div class="recomendacao">${esc("Recomendação pelo sinal medido: " + r.recomendacao)}</div>` : ""}
+    <div class="cartoes">${kpis}</div>
+    <div class="graficos">
+      <div class="cartao"><h3>Espectro do ensaio</h3><div class="grafico" id="g-espectro"></div></div>
+      <div class="cartao"><h3>Pacotes aceitos por segundo</h3><div class="grafico" id="g-pacotes"></div></div>
+    </div>
+    <div class="cartao">
+      <h3>Mensagem recebida</h3>
+      ${p ? `<p>${p.tamanho.toLocaleString("pt-BR")} bytes remontados na ordem da sequência · SHA-256</p><p class="hash">${p.sha256}</p><pre class="mensagem">${esc(p.hexa.join("\n"))}</pre>` : `<p class="mudo">Nenhum pacote recebido.</p>`}
+      <div class="acoes">
+        ${r.arquivo_recebido ? `<a class="botao fantasma" href="${url(r.arquivo_recebido)}" download>Baixar o arquivo recebido</a>` : ""}
+        <a class="botao fantasma" href="${url(r.relatorio)}" target="_blank">Relatório em texto</a>
+      </div>
+    </div>
+    ${r.figura ? `<div class="cartao"><h3>Figura do relatório</h3><img class="figura" src="${url(r.figura)}" data-legenda="${esc(r.figura)}"></div>` : ""}`;
+  if (r.espectro) grafico($("#g-espectro"), r.espectro.f_khz, r.espectro.db, { marcas: r.limites_banda_khz, rotuloX: "kHz do centro" });
+  grafico($("#g-pacotes"), r.por_segundo.map((_, i) => i), r.por_segundo, { barras: true, rotuloX: "segundos" });
+}
+function mostrarRecomendacao(texto) {
+  const m = /--perfil (\S+)/.exec(texto);
+  $$("#perfis-a button").forEach((b) => b.classList.toggle("recomendado", m && b.dataset.perfil === m[1]));
+  const el = $("#recomendacao-a");
+  el.textContent = "Último teste: " + texto;
+  el.classList.remove("escondido");
+}
+function desenharInicio() {
+  const e = est.ensaios[0];
+  if (!e) return;
+  $("#inicio-ultimo-corpo").innerHTML = `
+    <div class="ensaio" data-relatorio="${esc(e.relatorio)}"><span class="selo ${e.passou ? "sim" : "nao"}"></span><b>${esc(e.nome)}</b><span class="valor">${e.goodput_kbps} kbit/s</span><small>Prova ${e.prova.toUpperCase()} · ${esc(e.perfil)} · ${e.passou ? "PASSA" : "NÃO PASSA"}</small></div>`;
+}
+
+/* ---------- espectro ao vivo ---------- */
+async function definirAoVivo(ligar, silencioso = false) {
+  if (!ligar && !est.aoVivo) return;
+  const r = await acao("/api/ao_vivo", { ligar, perfil: $("#perfil-espectro").value, ganho_db: num($("#ganho-espectro").value) });
+  if (!r) return;
+  est.aoVivo = r.ligado;
+  $("#botao-espectro").textContent = r.ligado ? "Desligar" : "Ligar";
+  if (!silencioso && r.ligado) lacoAoVivo();
+}
+async function lacoAoVivo() {
+  for (let i = 0; i < 100000 && est.aoVivo; i++) {
+    const r = await acao("/api/quadro_ao_vivo");
+    if (!r || !r.ligado) {
+      est.aoVivo = false;
+      $("#botao-espectro").textContent = "Ligar";
+      if (r && r.erro) avisar("RTL: " + r.erro);
+      return;
+    }
+    const q = r.quadro;
+    if (q && est.pagina === "espectro") {
+      grafico($("#grafico-espectro"), q.f_khz, q.db, { faixa: q.sinal_khz, rotuloX: "kHz do centro" });
+      $("#nivel-espectro").textContent = `${q.nivel_dbfs} dBFS`;
+      $("#saturadas-espectro").textContent = `${q.saturadas}%`;
+    }
+    await new Promise((ok) => setTimeout(ok, 600));
+  }
+}
+
+/* ---------- alcance, galeria, calibração, configuração ---------- */
+async function carregarPosicoes(depoisDoRelatorio = false) {
+  const r = await acao("/api/posicoes?pasta=" + encodeURIComponent($("#pasta-alcance").value));
+  if (!r) return;
+  $("#tabela-posicoes").innerHTML = `<tr><th>Posição</th><th>Resultado</th><th>Distância (m)</th></tr>` +
+    (r.posicoes.map((p) => `<tr><td><b>${esc(p.nome)}</b></td><td><span class="pilula ${p.passou ? "sim" : "nao"}">${p.passou ? "PASSOU" : "não passou"}</span></td><td><input data-posicao="${esc(p.nome)}" type="number" step="any" value="${p.distancia_m ?? ""}"></td></tr>`).join("") ||
+      `<tr><td colspan="3" class="mudo">Nenhuma posição da prova B nesta pasta.</td></tr>`);
+  const img = $("#figura-alcance");
+  img.classList.toggle("escondido", !r.figura);
+  if (r.figura) { img.src = url(r.figura) + "&t=" + Date.now(); img.dataset.legenda = r.figura; }
+  if (depoisDoRelatorio) {
+    const linha = $("#console").textContent.split("\n").reverse().find((l) => l.startsWith("Maior distância validada"));
+    if (linha) $("#alcance-maior").textContent = linha.replace(/\*/g, "").replace("Maior distância validada: ", "Maior distância validada: ");
+  }
+}
+async function carregarGaleria() {
+  const r = await acao("/api/imagens");
+  if (!r) return;
+  $("#galeria").innerHTML = r.grupos.map((g) => `
+    <div class="galeria-grupo"><h3>${esc(g.titulo)} <span class="mudo pequeno">(${g.imagens.length})</span></h3>
+    <div class="miniaturas">${g.imagens.map((i) => `<div class="miniatura"><img loading="lazy" src="${url(i.caminho)}" data-legenda="${esc(i.caminho)}"><p>${esc(i.nome)}</p></div>`).join("")}</div></div>`).join("");
+}
+async function carregarCalibracao(nova) {
+  const e = await acao("/api/estado?desde=999999");
+  if (e) $("#ppm-atual").textContent = `${e.correcao_ppm >= 0 ? "+" : ""}${e.correcao_ppm} ppm`;
+  if (nova !== undefined && nova !== null) {
+    $("#ppm-novo").textContent = `${nova >= 0 ? "+" : ""}${nova} ppm`;
+    $("#calibracao-nova").classList.remove("escondido");
+    $("#botao-aplicar").dataset.ppm = nova;
+  }
+  const g = await acao("/api/imagens");
+  const cal = g && g.grupos.find((x) => x.titulo === "Calibração");
+  const img = $("#figura-calibracao");
+  if (cal && cal.imagens.length) { img.src = url(cal.imagens[0].caminho); img.dataset.legenda = cal.imagens[0].caminho; img.classList.remove("escondido"); }
+}
+async function infoArquivo() {
+  const caminho = $("#arquivo").value.trim();
+  const r = caminho ? await acao("/api/info_arquivo?caminho=" + encodeURIComponent(caminho)) : null;
+  const i = r && r.info;
+  $("#info-arquivo").textContent = i ? `${i.nome}: ${i.tamanho.toLocaleString("pt-BR")} bytes = ${i.pacotes.toLocaleString("pt-BR")} pacotes de 128 bytes` : caminho ? "arquivo não encontrado" : "";
+}
+
+/* ---------- ligações ---------- */
+function ligar() {
+  $$("[data-ir]").forEach((el) => el.addEventListener("click", () => ir(el.dataset.ir)));
+  $$("#papel button").forEach((b) => b.addEventListener("click", () => aplicarPapel(b.dataset.papel)));
+  $$("#perfis-a button").forEach((b) => b.addEventListener("click", () => { escolherPerfilA(b.dataset.perfil); acao("/api/preferencias", { perfil_a: b.dataset.perfil }); }));
+  $$("#posicoes-b button").forEach((b) => b.addEventListener("click", () => escolherPosicao(b.dataset.posicao)));
+  $$("[data-acao]").forEach((b) => b.addEventListener("click", () => executar(b.dataset.acao, b.dataset.prova)));
+  $$("#filtro-prova button").forEach((b) => b.addEventListener("click", () => {
+    est.filtro = b.dataset.filtro;
+    $$("#filtro-prova button").forEach((x) => x.classList.toggle("ativo", x === b));
+    desenharEnsaios();
+  }));
+  document.addEventListener("click", (ev) => {
+    const ensaio = ev.target.closest(".ensaio");
+    if (ensaio) { abrirResultado(ensaio.dataset.relatorio); if (est.pagina !== "resultados") ir("resultados"); }
+    const img = ev.target.closest("img[data-legenda]");
+    if (img) { const cx = $("#caixa-imagem"); $("img", cx).src = img.src; $("p", cx).textContent = img.dataset.legenda; cx.classList.remove("escondido"); }
+  });
+  $("#caixa-imagem").addEventListener("click", () => $("#caixa-imagem").classList.add("escondido"));
+  $("#botao-parar").addEventListener("click", async () => { est.aoVivo = false; await acao("/api/parar", {}); $("#botao-espectro").textContent = "Ligar"; atualizarEstado(); });
+  $("#botao-espectro").addEventListener("click", () => definirAoVivo(!est.aoVivo));
+  $("#botao-posicoes").addEventListener("click", () => carregarPosicoes());
+  $("#botao-alcance").addEventListener("click", () => {
+    const distancias = Object.fromEntries($$("#tabela-posicoes input").map((i) => [i.dataset.posicao, i.value]));
+    acao("/api/alcance", { pasta: $("#pasta-alcance").value, distancias }).then(atualizarEstado);
+  });
+  $("#botao-tom").addEventListener("click", () => acao("/api/tom", { freq_tom_hz: num($("#tom-freq").value), duracao_s: num($("#tom-duracao").value), uri: $("#uri").value.trim() }).then(atualizarEstado));
+  $("#botao-calibrar").addEventListener("click", () => acao("/api/calibrar", { freq_tom_hz: num($("#cal-freq").value), minutos_ligado: num($("#cal-minutos").value) }).then(atualizarEstado));
+  $("#botao-aplicar").addEventListener("click", async () => { const r = await acao("/api/aplicar_calibracao", { ppm: num($("#botao-aplicar").dataset.ppm) }, "Correção gravada no rtl.toml"); if (r) carregarCalibracao(); });
+  $("#botao-arquivo").addEventListener("click", async () => { const r = await acao("/api/escolher_arquivo", {}); if (r && r.arquivo) { $("#arquivo").value = r.arquivo; infoArquivo(); } });
+  $("#arquivo").addEventListener("change", () => { acao("/api/preferencias", { arquivo: $("#arquivo").value.trim() }); infoArquivo(); });
+  $("#uri").addEventListener("change", () => acao("/api/preferencias", { uri: $("#uri").value.trim() }));
+  $("#ganho-tx").addEventListener("change", () => acao("/api/preferencias", { ganho_tx: num($("#ganho-tx").value) }));
+  $("#botao-pluto").addEventListener("click", async () => {
+    avisar("Procurando o Pluto…", true);
+    const r = await acao("/api/plutos", {});
+    if (!r) return;
+    $("#lista-uri").innerHTML = r.respondem.map((u) => `<option value="${esc(u)}">`).join("");
+    if (r.respondem.length) { $("#uri").value = r.respondem[0]; avisar("Pluto encontrado em " + r.respondem[0], true); }
+    else avisar("Nenhum Pluto respondeu: confira o cabo USB e espere ele ligar (30 s).");
+    atualizarEstado();
+  });
+  $("#botao-ambiente").addEventListener("click", () => acao("/api/ambiente", {}).then(() => { ir("registro"); atualizarEstado(); }));
+}
+
+async function iniciar() {
+  ligar();
+  $("#perfil-espectro").innerHTML = ["prova-a", "prova-a-8psk", "prova-a-fec", "prova-b"].map((p) => `<option>${p}</option>`).join("");
+  const e = await api("/api/estado?desde=0").catch(() => null);
+  const p = (e && e.preferencias) || {};
+  aplicarPapel(p.papel || "tx", false);
+  escolherPerfilA(p.perfil_a || "prova-a");
+  escolherPosicao("P1");
+  $("#arquivo").value = p.arquivo || "";
+  $("#uri").value = p.uri || "";
+  if (p.ganho_tx !== undefined) $("#ganho-tx").value = p.ganho_tx;
+  infoArquivo();
+  ir("inicio");
+  carregarEnsaios();
+  atualizarEstado();
+  setInterval(atualizarEstado, 700);
+  setInterval(() => { $("#relogio").textContent = new Date().toLocaleTimeString("pt-BR"); }, 1000);
+}
+iniciar();

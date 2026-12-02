@@ -5,27 +5,47 @@
 
 ## Jeito fácil: o painel (sem terminal)
 
-Dois cliques em **`painel.bat`**, na pasta do repositório. Abre uma janela com três abas, que rodam por baixo os mesmos comandos deste roteiro.
+Dois cliques em **`painel.bat`**, na pasta do repositório. Abre uma janela preta (é o servidor: **deixe aberta**; fechar encerra o painel) e o painel abre sozinho no navegador. Ele não precisa de internet.
 
-**Gabriel, aba "TX (Pluto)":**
-1. **Escolher...:** o arquivo do professor. O painel mostra quantos pacotes ele dá.
-2. **Procurar Pluto:** acha o endereço do Pluto ligado e guarda para a próxima vez.
-3. **Prova:** marque A ou B. **Perfil:** o que o teste rápido recomendar. **Ganho:** deixe 0 (o máximo).
-4. **Teste rápido (15 s)** ou **TRANSMITIR (60 s)**. A faixa colorida mostra GERANDO, depois **PRONTO: AVISE O RX** (laranja), depois **NO AR** (vermelho) com a contagem, e no fim CONCLUÍDA (verde).
+No canto de baixo do menu, marque **"Este PC é o": TX · Pluto** (Gabriel) ou **RX · RTL** (Heitor). Cada página passa a mostrar só os botões daquele lado.
 
-**Heitor, aba "RX (RTL-SDR)":**
-1. **Prova e perfil iguais aos do Gabriel.** O ganho já vem certo (30 na A, 40 na B). Na prova B preencha a **Posição** (P1 ou P2) e, se souber, a **Distância**.
-2. **Espectro ao vivo** (opcional): mostra o sinal chegando e o nível do RTL. Desligue antes de gravar; os botões de gravar desligam sozinhos.
-3. No "PRONTO" do Gabriel: **Teste rápido** ou **GRAVAR E DECODIFICAR**.
-4. No fim aparece o quadro de resultados:
-   - **PASSA** ou **NÃO PASSA**;
-   - pacotes, bits úteis, goodput, PER, Eb/N0, C/N0, banda, offset, nível, posição e distância;
-   - na prova A, o perfil recomendado;
-   - os gráficos de espectro e de pacotes por segundo;
-   - a mensagem recebida, com o tamanho e o SHA-256 para comparar com o arquivo do professor.
-5. **Escolher canal** (prova B, com o Pluto parado) e **Abrir a pasta dos resultados** também estão lá.
+**Antes de começar (os dois):** página **Configuração**.
+- **Gabriel:** **Escolher…** o arquivo do professor (aparece quantos pacotes ele dá) e **Procurar Pluto** (acha o endereço e guarda). O ganho do TX fica em 0 (o máximo).
+- **Heitor:** **Rodar diagnóstico** confere se o RTL está ligado.
 
-**Aba "Alcance (prova B)", no fim:** **Atualizar posições**, digite a distância de cada uma e **GERAR RELATÓRIO DE ALCANCE**.
+**Prova A (sala):** página **Prova A · velocidade**.
+1. **Passo 1, Teste rápido:**
+   - Gabriel clica **Transmitir teste**.
+   - A faixa do topo mostra **GERANDO**, depois **PRONTO · AVISE O RX** (laranja, piscando).
+   - No PRONTO, o Heitor clica **Gravar teste**.
+2. **O resultado do teste abre sozinho em Resultados**, com a recomendação de perfil. Na Prova A, o perfil recomendado ganha a etiqueta "recomendado".
+3. **Os dois escolhem o mesmo perfil** nos três cartões (8-PSK, DQPSK, DQPSK + FEC).
+4. **Passo 2, o ensaio que vale:**
+   - Gabriel clica **TRANSMITIR**.
+   - No PRONTO, o Heitor clica **GRAVAR E DECODIFICAR**.
+
+**Prova B (área externa):** página **Prova B · alcance**.
+1. **Posição:** escolha **P1** (metade) ou **P2** (final). Distância, se souber.
+2. **Escolher canal:** Heitor, com o Pluto parado, clica **Ouvir o canal**.
+3. **Ensaio:**
+   - Gabriel clica **TRANSMITIR** e avisa o PRONTO por telefone ou mensagem.
+   - Heitor clica **GRAVAR E DECODIFICAR**.
+4. **No fim:** página **Relatório de alcance**. Digite a distância de cada posição e clique **Gerar relatório de alcance**.
+
+**Resultados (o que mostrar ao professor):**
+- **PASSA** ou **NÃO PASSA**;
+- os cartões com pacotes, bits úteis, goodput, PER, Eb/N0, C/N0, banda, offset, nível, posição, distância e perfil;
+- os gráficos de espectro e de pacotes por segundo;
+- a **mensagem recebida** (hexdump, tamanho e SHA-256, para comparar com o arquivo do professor) e o botão para baixar o arquivo remontado;
+- a figura do relatório;
+- a lista de todos os ensaios, à esquerda.
+
+**Outras páginas:**
+- **Espectro ao vivo:** o sinal chegando e o nível do RTL. Os botões de gravar desligam o espectro sozinhos.
+- **Galeria:** todas as figuras do projeto; clique para ampliar.
+- **Calibração:** tom no TX, calibrar no RX e **Aplicar no rtl.toml**.
+- **Registro:** a saída completa dos scripts, se algo der errado.
+- **Parar**, no topo: interrompe o que estiver rodando.
 
 Se o painel der problema, o jeito manual abaixo continua valendo.
 

@@ -1,7 +1,6 @@
-"""Testes do painel gráfico da prova: comandos, etapas, resultado e a janela montada."""
+"""Testes do painel gráfico da prova: comandos, etapas, resultado e posições da prova B."""
 
 import hashlib
-import importlib.util
 import json
 import os
 import subprocess
@@ -114,34 +113,3 @@ def test_posicoes_da_prova_b_na_pasta(tmp_path: Path) -> None:
     for nome, r in resumos.items():
         (tmp_path / f"x_{nome}_resumo.json").write_text(json.dumps(r), encoding="utf-8")
     assert painel.posicoes_da_pasta(tmp_path) == [("P1", True, 40.0), ("P2", False, None)]
-
-
-def test_a_janela_monta_as_tres_abas(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    tk = pytest.importorskip("tkinter")
-    caminho = config.RAIZ / "scripts" / "painel.py"
-    spec = importlib.util.spec_from_file_location("script_painel", caminho)
-    assert spec is not None and spec.loader is not None
-    modulo = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(modulo)
-    monkeypatch.setattr(modulo, "PREFERENCIAS", tmp_path / "prefs.json")
-    try:
-        janela = tk.Tk()
-    except tk.TclError:
-        pytest.skip("sem tela para o Tk")
-    janela.withdraw()
-    try:
-        tx, rx = modulo.AbaTx(janela), modulo.AbaRx(janela)
-        alcance = modulo.AbaAlcance(janela)
-        rx.prova.set("b")
-        rx._trocar_prova()
-        assert rx.perfil.get() == "prova-b" and float(rx.ganho.get()) == 40.0
-        tx.prova.set("b")
-        tx._trocar_prova()
-        assert tx.perfil.get() == "prova-b" and float(tx.ganho.get()) == 0.0
-        alcance.pasta.set(str(tmp_path))
-        alcance._atualizar()
-        janela.update()
-    finally:
-        janela.destroy()
-    modulo.salvar_preferencias(uri="ip:192.168.2.1")
-    assert modulo.ler_preferencias() == {"uri": "ip:192.168.2.1"}
