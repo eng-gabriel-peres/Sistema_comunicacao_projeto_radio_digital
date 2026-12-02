@@ -6,6 +6,8 @@ Passo a passo para a bancada e para as provas A e B (seção 8 do enunciado), co
 
 Depois da bancada de 25/11 juntei tudo em quatro scripts. O professor entrega um arquivo cifrado (qualquer tipo e tamanho); o TX fatia em payloads de 128 bytes (o último é completado com zeros) e o RX remonta o arquivo na ordem da sequência. Os dois lados usam sempre o mesmo `--prova` e o mesmo `--perfil`: a primeira linha do TX ("Prova A: prova-a...") e a do RX ("Gravando 70 s com o perfil prova-a") têm de bater.
 
+**O jeito mais simples é o painel:** dois cliques no `painel.bat` (aba TX no PC do Pluto, aba RX no PC do RTL, aba Alcance no fim da prova B). Ele roda os mesmos comandos abaixo, acha o endereço do Pluto e mostra o resultado com gráficos ([prova_pratica.md](prova_pratica.md)).
+
 **Formato das provas (combinado com o professor em 26/11):** não há limite de potência, então o TX vai no máximo (`--ganho-db 0`, o padrão do `prova_tx.py`).
 - **Prova A, na sala:** TX na mesa do professor, RX no fundo da sala.
 - **Prova B, na área externa:** duas posições, na metade do caminho e no final; o professor sabe a distância aproximada de cada uma.
