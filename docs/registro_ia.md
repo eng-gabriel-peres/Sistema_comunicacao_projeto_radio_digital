@@ -1,33 +1,41 @@
 # Registro de uso de IA
 
-O professor exige, em cada entrega intermediária, um registro curto: quais ferramentas e prompts foram usados, o que foi aproveitado e, principalmente, **como a resposta foi verificada** (cálculo, simulação ou medição). No final, todos os registros vão consolidados em um anexo.
+**Ferramenta:** Claude (Anthropic), pelo Claude Code, com acesso ao repositório, ao terminal e aos rádios ligados no computador.
 
-## Etapas 1 e 2 (prazo 29/10)
+**Como usamos.** O projeto foi desenvolvido em **blocos**. Para cada bloco nós dizíamos o que queríamos, a IA planejava, escrevia o código e os testes, rodava os ensaios e escrevia um relatório do bloco (o que fez, o que deu errado, por que, como corrigiu). Cada bloco virou um ramo no git com uma tag (`bloco-00` a `bloco-42`), então dava para voltar a qualquer ponto. Nós revisávamos o relatório e os números, levávamos o hardware para a bancada, montávamos o enlace e decidíamos os próximos passos. Nenhum código entrava sem o portão de qualidade (testes, tipagem, lint e regras da NASA). Os números que aparecem no relatório final foram medidos no ar ou conferidos em simulação contra a teoria.
 
-| # | Ferramenta | O que pedi (resumo do prompt) | O que aproveitei | Como verifiquei |
-|:-:|---|---|---|---|
-| | | | | |
+## O pedido inicial (22/10/2026)
 
-## Etapa 3 (prazo 18/11)
+Este foi o primeiro pedido do projeto, que definiu o jeito de trabalhar até o fim:
 
-| # | Ferramenta | O que pedi (resumo do prompt) | O que aproveitei | Como verifiquei |
-|:-:|---|---|---|---|
-| | | | | |
+> "Deixei dentro da pasta Trabalho_SiSCOM o nosso projeto prático. O professor deixou as especificações no PDF e deu os códigos para instalarmos, baixarmos e usarmos no projeto como exemplo. Faça um planejamento de tudo descrevendo o que devemos fazer, qual o objetivo final que o professor quer, o que precisamos ter aqui no PC para preparar o ambiente para desenvolvermos, compilar as placas e softwares, cálculos. Faça a auditoria verificando se tudo que foi pedido pelo professor está sendo atendido no projeto. Vamos fazer por partes para evitar problemas. Vamos desenvolver com calma, preciso, objetivo, corretamente, sempre mantendo o padrão de códigos e desenvolvimento da NASA para termos uma organização boa com os códigos."
 
-## Etapa 4 (prazo 26/11)
+> "A ideia é irmos fazendo bloco por bloco e versionando no git. Pode criar um repositório chamado Sistema_comunicacao_projeto_radio_digital e vamos sempre deixando cada bloco versionado para irmos testando por partes. Quando algo não funcionar, pelo menos as partes anteriores estarão salvas para voltarmos sempre que precisar. Vamos manter as boas práticas de desenvolvimento."
 
-| # | Ferramenta | O que pedi (resumo do prompt) | O que aproveitei | Como verifiquei |
-|:-:|---|---|---|---|
-| | | | | |
+**O que saiu:** o planejamento com os requisitos do enunciado numa matriz de rastreabilidade, a auditoria do código de referência do professor (21 achados, de A1 a A21), o ambiente instalado, o repositório e o portão de qualidade que rodou em todo commit depois disso.
 
-## Etapa 5 (prazo 03/12)
+## Bloco a bloco
 
-| # | Ferramenta | O que pedi (resumo do prompt) | O que aproveitei | Como verifiquei |
-|:-:|---|---|---|---|
-| | | | | |
+| Bloco (data) | O que pedimos | O que foi feito | Erros e como resolvemos | Como verificamos |
+|---|---|---|---|---|
+| 1 (22/10) | "O professor vai conectar o Pluto e mandar uma frequência para ver se temos defasagem." Medimos 77 com o teste da referência e pedimos para conferir | calibração do RTL com o tom do Pluto, FFT com 10 Hz por bin (a referência tinha 500 Hz) | a correção de 77 ppm não estava em todos os scripts: perguntamos se "todo freq_correction está em 77" e ela virou padrão único em `configs/rtl.toml` | tom medido antes e depois da correção |
+| 2 (04/11) | "Conectei de novo o SDR: verificar se está calibrado e seguir para o bloco 2" | recalibração com o Pluto da equipe (+84 ppm); OOK de referência recebida no ar | apontamos que a BER de 1,3% passava de 1%. Causa: a leitura síncrona do RTL perdia de 2 a 5 mil amostras a cada 128 ms. Solução: leitura assíncrona | 698 de 698 quadros na captura real |
+| 3a (04/11) | começar a Etapa 3 pelo quadro | quadro com sequência e CRC-16 cobrindo o cabeçalho | o CRC-8 da referência deixava passar 1 em 256 quadros ruins | testes do quadro e do CRC |
+| 3b e 4 (21/11) | seguir a Etapa 3 e a 4 sem o hardware | OOK, BPSK, DBPSK e 2-FSK com pulsos RRC e gaussiano; canal com ruído, fase, offset e temporização | a BPSK coerente não aguentou o offset real medido em 04/11 (cerca de 7,7 Hz de tolerância contra 1,6 kHz). Adotamos a DBPSK | BER simulada a menos de 0,08 dB da teoria |
+| 3c, 3d e 5 (21 e 22/11) | receptor, transmissor de prova e Etapa 5 em software | receptor multiquadro, log do TX, PER e goodput pela regra do enunciado, BER, banda e Eb/N0 da captura | a janela da 2-FSK estava 1,5 amostra adiantada e um pico de DC multiplicava a BER por 25: os dois corrigidos | ensaio contra os números da Etapa 4 |
+| 6 a 13 (22/11) | acelerar o receptor e configurar as provas A e B | receptor 3 vezes mais rápido; prova A com RRC e DQPSK; prova B com DBPSK lenta e FEC; Viterbi em lote; roteiro da prova | na prova de 60 s simulada, a sequência de 16 bits dava a volta e 4 839 pacotes contavam como errados (PER de 6,9%, seria desclassificação). Solução: quadro v3 com 24 bits | prova de 60 s simulada de ponta a ponta |
+| 14 a 25 (22/11) | "corrija todos os bugs, faça uma auditoria de tudo contra o enunciado e me relate o que falta" | auditoria completa; robustez de relógio (±50 ppm); limiar de 0,4 na prova B; ruído de fase; 8-PSK coerente | a banda medida dava 266 kHz num sinal de 30 kHz com SNR baixo (passou a marcar "não confiável"); o roteiro não instalava o pacote (corrigido); o mapa da 8-PSK não era Gray (achado por um teste e corrigido) | testes de mutante e ensaios que não batiam com a teoria |
+| 26 e 27 (25/11) | "Estou com os hardwares, como fazemos as medidas?"; depois "Coloquei outro RTL-SDR" | bancada no laboratório e em casa: as duas provas no ar, Etapa 5 medida, ferramentas do dia da prova | 9 defeitos: o TX mais lento que o tempo real (PER de 36,6%), o fim da transmissão cortado, o RTL1 com oscilador defeituoso, interferência ISM em 919,75 MHz, entre outros. Todos corrigidos ou contornados | 1 217,7 kbit/s (DQPSK) e 1 777,6 kbit/s (8-PSK) no ar; prova B com 694 de 694 |
+| 28 a 30 (25 e 26/11) | um roteiro para o Claude do outro PC instalar tudo; o ensaio com dois PCs | o desktop virou o RX, instalado do zero | as duas primeiras rodadas falharam: 5 pacotes e depois PER de 97%. Causa: antenas afastadas, 11 dB a menos de sinal. A primeira hipótese da IA (modulação trocada no TX) estava errada e ela mesma a retirou depois de olhar os dados. Com o TX mais forte e as antenas perto, passou. Quadros falsos com outro tamanho derrubavam a remontagem (bloco 27) | 1 209,6 kbit/s e 693 de 694 pacotes em dois PCs |
+| 30 e 31 (26/11) | questionamos o pedido de informar a distância antes de gravar: "não sabemos a distância; o certo é ir afastando até não receber mais". O professor definiu o formato: sala, área externa e potência máxima | a distância passou a ser informada no fim; TX sempre no máximo; guia de comandos separado para cada um | | ensaio com os comandos novos |
+| 32 (26/11) | no corredor a P2 não passou: "o que fizemos de errado?" e "faça a compensação de offset adequada, sem depender de uma janela de tempo" | busca de offset de ±3 para ±10 kHz | causa: o RTL recém-ligado andou até 2 kHz de offset, fora da busca antiga, com sinal de sobra (Eb/N0 de 23,8 dB) | gravações reais com offset em rampa: de 61 para 205 de 205 quadros |
+| 33 e 34 (02/12) | o material para estudar a defesa: perguntas, contas, organograma, problemas | guia da defesa e o PDF | | conferimos as contas do guia |
+| 35 (02/12) | o teste manual deu "No device found" | o TX passa a procurar o Pluto ligado | o Pluto em uso estava no endereço de fábrica, não no da bancada | teste com um Pluto falso nos dois endereços |
+| 36 a 41 (02/12) | a ideia do Heitor de uma interface gráfica; depois, "deixar bonita, tema escuro verde, menu lateral"; potência total, alcance até falhar, o arquivo do professor numa pasta, TX e RX, ver a mensagem saindo, velocidade e distância ao vivo, e "se não passou, qual o motivo" | o painel web da prova com diagnóstico, log ao vivo, a mensagem no ar, a recepção ao vivo e a distância estimada pelo sinal | nos testes do painel: sem Pluto, o TX anunciava PRONTO antes de falhar (agora procura o Pluto antes); a faixa de estado encolhia; o log saía dobrado; um ensaio com 232 pacotes dizia "nenhuma causa clara" (ganhou a verificação do critério da prova) | ensaios simulados e o TX sem Pluto, pelo próprio painel |
+| 42 (02/12) | um relatório final de 20 a 25 páginas e este registro | este relatório e os prints do painel | | |
 
-## Etapas 6 e 7 (prazo 10/12)
+## O que tiramos do uso da IA
 
-| # | Ferramenta | O que pedi (resumo do prompt) | O que aproveitei | Como verifiquei |
-|:-:|---|---|---|---|
-| | | | | |
+- **A IA acelerou muito o código, mas errou várias vezes.** Os erros foram pegos pelos testes, pelos mutantes e pelos ensaios no ar, nunca pela confiança na resposta. Por isso mantivemos o portão de qualidade e a regra de medir antes de afirmar.
+- **Nas partes sem hardware, demos autonomia à IA** para seguir a recomendação dela de bloco em bloco; o relatório de cada bloco dizia o que foi decidido e por quê, e nós revisávamos. **As decisões que dependiam da prova foram nossas:** o formato combinado com o professor, o procedimento de afastar o RX até falhar, a ideia da interface e a pergunta "por que não passou?", que virou o diagnóstico do painel.
+- **O guia da defesa** reúne as contas (taxa, banda, C/N0, ganho do FEC) e os problemas, para estudarmos e explicarmos cada escolha na apresentação.

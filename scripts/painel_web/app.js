@@ -635,14 +635,22 @@ async function iniciar() {
   $("#perfil-espectro").innerHTML = ["prova-a", "prova-a-8psk", "prova-a-fec", "prova-b"].map((p) => `<option>${p}</option>`).join("");
   const e = await api("/api/estado?desde=0").catch(() => null);
   const p = (e && e.preferencias) || {};
-  aplicarPapel(p.papel || "tx", false);
+  // o endereço pode pedir página, papel, ensaio e pasta (/?papel=rx&relatorio=...#resultados):
+  // é assim que o ferramentas/capturar_painel.py tira os prints sem mexer nas preferências
+  const pedido = new URLSearchParams(location.search);
+  aplicarPapel(pedido.get("papel") || p.papel || "tx", false);
   escolherPerfilA(p.perfil_a || "prova-a");
   escolherPosicao("P1");
   carregarProvaB();
   $("#uri").value = p.uri || "";
+  if (pedido.get("pasta")) $("#pasta-alcance").value = pedido.get("pasta");
   carregarArquivos();
-  ir("inicio");
-  carregarEnsaios();
+  const relatorio = pedido.get("relatorio");
+  if (relatorio) est.aberto = relatorio; // a lista não abre o mais novo por cima dele
+  const inicial = location.hash.slice(1);
+  ir(PAGINAS[inicial] ? inicial : "inicio");
+  await carregarEnsaios();
+  if (relatorio) abrirResultado(relatorio);
   atualizarEstado();
   setInterval(atualizarEstado, 700);
   setInterval(() => { $("#relogio").textContent = new Date().toLocaleTimeString("pt-BR"); }, 1000);

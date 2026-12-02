@@ -64,6 +64,12 @@ Na página **Início**, clique em **TX · transmissão** (Gabriel) ou **RX · re
 - **Parar**, no topo: interrompe o que estiver rodando.
 - **Sem rádio (simulação):** nas páginas das provas, o cartão tracejado "Sem rádio: simular" roda o ensaio inteiro num PC só. O TX gera o sinal de verdade, um canal soma ruído no Eb/N0 escolhido e o RX decodifica. Serve para treinar o painel e mostrar ao professor o que cada perfil aguenta (a prova B passa até cerca de 5 dB). Os arquivos ficam com o nome "simulado_" e **não valem como prova**.
 
+**Prints para o relatório final** (com o painel aberto, num terminal na pasta do repositório):
+- **Gabriel, durante a transmissão** (com a faixa em NO AR): `.venv\Scripts\python -m ferramentas.capturar_painel --ao-vivo` tira o print do "No ar agora".
+- **Heitor, durante a decodificação:** o mesmo comando tira o print do "Recebendo agora".
+- **Depois dos ensaios:** `.venv\Scripts\python -m ferramentas.capturar_painel --pasta dados\prova\<pasta do dia>` refaz os prints fixos (o resultado da prova A e o relatório de alcance com as posições do dia).
+- Os prints ficam em `docs\figuras\painel\`. Para regerar o PDF: `.venv\Scripts\python -m ferramentas.gerar_relatorio final`.
+
 Se o painel der problema, o jeito manual abaixo continua valendo.
 
 ## Jeito manual (terminal)

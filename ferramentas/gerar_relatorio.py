@@ -5,7 +5,7 @@ ordem da entrega, com capa e sumário, e imprime em PDF pelo Edge (ou Chrome)
 em modo headless. Assim o PDF nunca diverge do que está versionado.
 
 Uso: python -m ferramentas.gerar_relatorio <entrega>
-    entregas: etapas-1-2, etapa-3, etapa-4, etapa-5, etapa-6, final, defesa
+    entregas: etapas-1-2, etapa-3, etapa-4, etapa-5, etapa-6, final, documentacao, defesa
 
 Os blocos ```mermaid viram diagramas: o mermaid.js é baixado uma vez para
 ferramentas/.cache/ (fora do git), embutido no HTML e desenhado pelo navegador
@@ -74,7 +74,6 @@ ENTREGAS = {
                 None,
             ),
             ("Auditoria de conformidade das Etapas 1 e 2", "auditoria_etapas_1_2.md", None, None),
-            ("Anexo A: registro de uso de IA", "registro_ia.md", None, "## Etapa 3"),
         ),
     ),
     "etapa-3": Entrega(
@@ -85,16 +84,12 @@ ENTREGAS = {
             ("OOK, 2-FSK e BPSK em simulação", "etapa3_modulacoes.md", None, None),
             ("Receptor multiquadro", "etapa3_receptor.md", None, None),
             ("Transmissor de prova, log do TX e métricas", "etapa3_transmissor.md", None, None),
-            ("Anexo A: registro de uso de IA", "registro_ia.md", "## Etapa 3", "## Etapa 4"),
         ),
     ),
     "etapa-4": Entrega(
         "Relatório da Etapa 4",
         "Relatorio_Etapa_4_Gabriel_Peres",
-        (
-            ("Simulação do canal", "etapa4_canal.md", None, None),
-            ("Anexo A: registro de uso de IA", "registro_ia.md", "## Etapa 4", "## Etapa 5"),
-        ),
+        (("Simulação do canal", "etapa4_canal.md", None, None),),
     ),
     "etapa-5": Entrega(
         "Relatório parcial da Etapa 5",
@@ -103,7 +98,6 @@ ENTREGAS = {
             ("Caracterização: ferramentas e protocolo", "etapa5_software.md", None, None),
             ("Análise automática da sessão de bancada", "etapa5_analise_bancada.md", None, None),
             ("Medições no ar: bancada de 25/11", "bancada_20261125.md", None, None),
-            ("Anexo A: registro de uso de IA", "registro_ia.md", "## Etapa 5", "## Etapas 6 e 7"),
         ),
     ),
     "final": Entrega(
@@ -111,11 +105,32 @@ ENTREGAS = {
         "Relatorio_Final_Gabriel_Peres",
         (
             (
-                "Síntese: o que funcionou, o que falhou, o que melhorar",
+                "Resumo: o que construímos e o que alcançamos",
                 "relatorio_final.md",
-                None,
-                None,
+                "## 1.",
+                "## 2.",
             ),
+            ("Como o sistema funciona", "relatorio_final.md", "## 2.", "## 3."),
+            ("As escolhas e as contas", "relatorio_final.md", "## 3.", "## 4."),
+            ("O código: o que faz cada parte", "relatorio_final.md", "## 4.", "## 5."),
+            ("Como testamos", "relatorio_final.md", "## 5.", "## 6."),
+            ("Resultados de velocidade (prova A)", "relatorio_final.md", "## 6.", "## 7."),
+            ("Resultados de alcance (prova B)", "relatorio_final.md", "## 7.", "## 8."),
+            ("O painel da prova", "relatorio_final.md", "## 8.", "## 9."),
+            (
+                "Problemas que enfrentamos e como resolvemos",
+                "relatorio_final.md",
+                "## 9.",
+                "## 10.",
+            ),
+            ("Conclusão e o que melhorar", "relatorio_final.md", "## 10.", None),
+            ("Anexo A: registro de uso de IA", "registro_ia.md", None, None),
+        ),
+    ),
+    "documentacao": Entrega(
+        "Documentação técnica por bloco",
+        "Documentacao_Tecnica_Gabriel_Peres",
+        (
             (
                 "Planejamento, requisitos e matriz de rastreabilidade",
                 "00_planejamento_e_auditoria.md",
@@ -168,7 +183,6 @@ ENTREGAS = {
             ("Auditoria final de conformidade", "auditoria_final.md", None, None),
             ("Plano de bancada", "plano_de_bancada.md", None, None),
             ("Padrão de código", "padrao_de_codigo.md", None, None),
-            ("Anexo A: registro de uso de IA (todas as etapas)", "registro_ia.md", None, None),
         ),
     ),
     "etapa-6": Entrega(
@@ -192,7 +206,6 @@ ENTREGAS = {
             ("Imperfeições do hardware", "etapa6_imperfeicoes.md", None, None),
             ("8-PSK coerente na prova A", "etapa6_8psk.md", None, None),
             ("Roteiro da prova e ensaio geral", "roteiro_da_prova.md", None, None),
-            ("Anexo A: registro de uso de IA", "registro_ia.md", "## Etapas 6 e 7", None),
         ),
     ),
     "defesa": Entrega(
@@ -235,6 +248,9 @@ pre { background: #f2f4f7; border: 1px solid #d5dbe2; padding: 6px; font-size: 8
       white-space: pre-wrap; page-break-inside: avoid; }
 pre code { background: none; padding: 0; }
 img { max-width: 100%; display: block; margin: 8px auto; page-break-inside: avoid; }
+img[src*="/painel/"] { max-height: 135mm; width: auto; border: 1px solid #d5dbe2; }
+img[src*="/relatorio/"] { max-height: 95mm; width: auto; }
+p > img + em { display: block; text-align: center; font-size: 8.5pt; color: #444; }
 blockquote { border-left: 4px solid #1f3b63; margin: 8px 0; padding: 4px 10px;
              background: #f5f8fb; }
 .capa { text-align: center; margin-top: 60mm; }
@@ -261,6 +277,24 @@ def trecho(texto: str, inicio: str | None, fim: str | None) -> str:
             raise ValueError(f"título de fim não encontrado: {fim}")
         texto = texto[: texto.index(fim)]
     return texto
+
+
+def sem_prints_que_faltam(texto: str, pasta: Path) -> str:
+    """Tira as linhas com prints do painel (figuras/painel/) que ainda não foram tirados.
+
+    Os prints ao vivo (TX no ar, RX recebendo) só existem depois de um ensaio com os
+    rádios (ferramentas/capturar_painel.py --ao-vivo); até lá o relatório sai sem eles.
+    As outras imagens continuam obrigatórias.
+    """
+    linhas = []
+    for linha in texto.splitlines(keepends=True):
+        faltando = [
+            m for m in IMAGEM.finditer(linha)
+            if "figuras/painel/" in m.group(2) and not (pasta / m.group(2)).is_file()
+        ]  # fmt: skip
+        if not faltando:
+            linhas.append(linha)
+    return "".join(linhas)
 
 
 def ajustar_referencias(texto: str, pasta: Path) -> str:
@@ -370,7 +404,7 @@ def montar_html(entrega: Entrega) -> str:
         texto = re.sub(r"\A# [^\n]*\n", "", texto)  # o título da parte substitui o do documento
         texto = TITULO_NUMERADO.sub("", texto)
         texto = diagramas_mermaid(normalizar_listas(texto))
-        texto = ajustar_referencias(texto, caminho.parent)
+        texto = ajustar_referencias(sem_prints_que_faltam(texto, caminho.parent), caminho.parent)
         corpo.append(f'<h1 class="parte">{n}. {html.escape(titulo)}</h1>')
         corpo.append(conversor.reset().convert(texto))
     paginas = "".join(corpo)
