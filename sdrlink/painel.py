@@ -12,13 +12,14 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from sdrlink import config, prova
-from sdrlink.transmissor import TAMANHO_PAYLOAD
+from sdrlink import config, metricas, prova
+from sdrlink.transmissor import TAMANHO_PAYLOAD, ConfigTransmissor, pacotes_que_cabem
 
 PERFIS_DA_PROVA = {
     "a": ("prova-a-8psk", "prova-a", "prova-a-fec"),
@@ -193,6 +194,7 @@ class Resultado:
     recomendacao: str = ""
     arquivo_recebido: Path | None = None
     captura: Path | None = None
+    saida: Path | None = None
 
 
 def _ler_json(caminho: Path) -> dict[str, Any]:
@@ -267,6 +269,7 @@ def ler_resultado(relatorio: Path) -> Resultado:
         "Perfil": perfil.nome,
     }
     recebido = captura.with_name(captura.stem + "_arquivo.bin")
+    saida = captura.with_name(captura.stem + "_saida.txt")
     por_segundo = (rx.get("sem_o_log_do_tx") or {}).get("pacotes_por_segundo") or []
     return Resultado(
         prova=str(resumo.get("prova")),
@@ -279,6 +282,7 @@ def ler_resultado(relatorio: Path) -> Resultado:
         recomendacao=recomendacao,
         arquivo_recebido=recebido if recebido.is_file() else None,
         captura=captura if captura.is_file() else None,
+        saida=saida if saida.is_file() else None,
     )
 
 
@@ -304,6 +308,7 @@ PONTOS_DO_ESPECTRO = 600
 TRECHO_DO_ESPECTRO_S = 2.0
 AMOSTRAS_POR_SEGMENTO = 4096
 EXTENSOES_SERVIDAS = (".png", ".md", ".json", ".txt", ".bin", ".pdf")
+MARCA_RECUPERADO = "_recuperado_"
 PASTAS_DE_IMAGENS = (
     ("Provas e ensaios", "dados/prova"),
     ("Calibração", "dados/calibracao"),
@@ -382,15 +387,16 @@ def relativo(caminho: Path, raiz: Path) -> str:
 def caminho_seguro(raiz: Path, pedido: str) -> Path:
     """O arquivo pedido pela página, só se estiver dentro da raiz e tiver extensão permitida.
 
+    O arquivo do professor recuperado no RX tem a extensão do original (qualquer uma) e
+    também é servido, pelo nome: <captura>_recuperado_<nome do original>.
+
     Raises:
         PermissionError: fora da raiz ou extensão não permitida.
         FileNotFoundError: não existe.
     """
     caminho = (raiz / pedido).resolve()
-    if (
-        not caminho.is_relative_to(raiz.resolve())
-        or caminho.suffix.lower() not in EXTENSOES_SERVIDAS
-    ):
+    permitido = caminho.suffix.lower() in EXTENSOES_SERVIDAS or MARCA_RECUPERADO in caminho.name
+    if not caminho.is_relative_to(raiz.resolve()) or not permitido:
         raise PermissionError(f"arquivo não permitido: {pedido}")
     if not caminho.is_file():
         raise FileNotFoundError(pedido)
@@ -500,3 +506,181 @@ def proxima_posicao(nomes: list[str]) -> str:
     """O nome da próxima posição (P1, P2, P3...) depois das já gravadas."""
     numeros = [int(n[1:]) for n in nomes if len(n) > 1 and n[0] in "Pp" and n[1:].isdigit()]
     return f"P{max(numeros, default=0) + 1}"
+
+
+# ---------------------------------------------------------------------------
+# Arquivo do professor (bloco 39): uma pasta só para ele, em qualquer formato
+# ---------------------------------------------------------------------------
+
+PASTA_DO_PROFESSOR = "arquivo_do_professor"
+LEIA_ME = "LEIA-ME.md"
+MAX_ARQUIVO_BYTES = 256 * 2**20  # bem acima de qualquer arquivo de prova
+CARACTERES_DA_PREVIA = 2000
+FRACAO_IMPRIMIVEL = 0.95
+PERFIS_DOS_TEMPOS = ("prova-a-8psk", "prova-a", "prova-a-fec", "prova-b")
+NOMES_DOS_PERFIS = {
+    "prova-a-8psk": "8-PSK", "prova-a": "DQPSK", "prova-a-fec": "DQPSK + FEC",
+    "prova-b": "DBPSK + FEC (prova B)",
+}  # fmt: skip
+_PROIBIDOS_NO_NOME = set('<>:"/\\|?*')
+
+
+def nome_seguro(nome: str) -> str:
+    """Um nome de arquivo que só pode cair dentro da pasta do professor.
+
+    Tira pastas do caminho, caracteres que o Windows recusa e pontos ou espaços nas pontas.
+
+    Raises:
+        ValueError: não sobrou nome (ou é o LEIA-ME da pasta).
+    """
+    base = nome.replace("\\", "/").rsplit("/", 1)[-1]
+    limpo = "".join(c for c in base if c not in _PROIBIDOS_NO_NOME and ord(c) >= 32).strip(" .")  # noqa: PLR2004
+    if not limpo or limpo == LEIA_ME:
+        raise ValueError(f"nome de arquivo inválido: {nome!r}")
+    return limpo
+
+
+def texto_legivel(dados: bytes) -> str | None:
+    """O conteúdo como texto, se ele for texto (UTF-8 e quase tudo imprimível); senão None."""
+    try:
+        texto = dados.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if not texto:
+        return None
+    imprimiveis = sum(1 for c in texto if c.isprintable() or c in "\n\r\t")
+    return texto if imprimiveis / len(texto) >= FRACAO_IMPRIMIVEL else None
+
+
+def tipo_do_conteudo(nome: str, dados: bytes) -> str:
+    """Como o TX vai ler o arquivo: payloads do enunciado, texto ou binário."""
+    if nome.lower().endswith(".txt") and prova.e_payloads_em_hexa(dados):
+        return "payloads em hexadecimal (formato do enunciado)"
+    return "texto" if texto_legivel(dados) is not None else "binário"
+
+
+@cache
+def _pacotes_em_60_s(perfil: str) -> int:
+    p = config.perfil(perfil)
+    cfg = ConfigTransmissor(
+        p.modem(), p.taxa_sps, p.deslocamento_hz, fec=p.fec, emendar_caudas=p.emendar_caudas
+    )
+    return pacotes_que_cabem(cfg, DURACAO_PROVA_S)
+
+
+def tempos_por_perfil(pacotes: int) -> list[dict[str, Any]]:
+    """Para cada perfil: quanto tempo o arquivo leva no ar e quanto dele cabe nos 60 s.
+
+    Raises:
+        ValueError: nenhum pacote.
+    """
+    if pacotes <= 0:
+        raise ValueError("arquivo sem pacotes")
+    linhas = []
+    for perfil in PERFIS_DOS_TEMPOS:
+        cabem = _pacotes_em_60_s(perfil)
+        bits = cabem * TAMANHO_PAYLOAD * BITS_POR_BYTE
+        linhas.append({
+            "perfil": perfil, "nome": NOMES_DOS_PERFIS[perfil],
+            "goodput_kbps": round(bits / DURACAO_PROVA_S / 1e3, 1),
+            "envio_s": round(pacotes / cabem * DURACAO_PROVA_S, 2),
+            "voltas_em_60_s": round(cabem / pacotes, 1),
+            "fracao_em_60_s": round(min(1.0, cabem / pacotes), 4),
+        })  # fmt: skip
+    return linhas
+
+
+def descrever_arquivo(caminho: Path) -> dict[str, Any]:
+    """Tudo o que a página mostra do arquivo do professor antes de transmitir.
+
+    Raises:
+        FileNotFoundError: o arquivo não existe.
+        ValueError: arquivo vazio.
+    """
+    dados = caminho.read_bytes()
+    payloads, aviso = prova.ler_arquivo(caminho)
+    texto = texto_legivel(dados)
+    return {
+        "nome": caminho.name, "caminho": str(caminho), "tamanho": len(dados),
+        "pacotes": len(payloads), "tipo": tipo_do_conteudo(caminho.name, dados),
+        "aviso": aviso, "sha256": hashlib.sha256(dados).hexdigest(),
+        "texto": None if texto is None else texto[:CARACTERES_DA_PREVIA],
+        "hexa": previa_do_arquivo(caminho).hexa if texto is None else [],
+        "tempos": tempos_por_perfil(len(payloads)),
+    }  # fmt: skip
+
+
+def listar_arquivos_do_professor(pasta: Path) -> list[dict[str, Any]]:
+    """Os arquivos da pasta do professor, do mais novo para o mais velho (sem o LEIA-ME)."""
+    if not pasta.is_dir():
+        return []
+    arquivos = [
+        c for c in pasta.iterdir()
+        if c.is_file() and c.name != LEIA_ME and not c.name.startswith(".")
+    ]  # fmt: skip
+    arquivos.sort(key=lambda c: c.stat().st_mtime, reverse=True)
+    return [
+        {"nome": c.name, "caminho": str(c), "tamanho": c.stat().st_size,
+         "pacotes": -(-c.stat().st_size // TAMANHO_PAYLOAD), "modificado": c.stat().st_mtime}
+        for c in arquivos
+    ]  # fmt: skip
+
+
+def guardar_arquivo_do_professor(pasta: Path, nome: str, dados: bytes) -> Path:
+    """Grava o arquivo na pasta do professor (substitui um de mesmo nome).
+
+    Raises:
+        ValueError: nome inválido, arquivo vazio ou grande demais.
+    """
+    if not dados:
+        raise ValueError("arquivo vazio")
+    if len(dados) > MAX_ARQUIVO_BYTES:
+        raise ValueError(f"arquivo grande demais: {len(dados)} bytes")
+    pasta.mkdir(parents=True, exist_ok=True)
+    destino = pasta / nome_seguro(nome)
+    destino.write_bytes(dados)
+    return destino
+
+
+def conferir_recebido(saida_rx: Path, pasta_professor: Path) -> dict[str, Any] | None:
+    """O arquivo do professor refeito com o que o RX recebeu, conferido com a cópia da pasta.
+
+    O RX acha sozinho qual arquivo da pasta foi transmitido (o que mais bate com os
+    pacotes), refaz o arquivo com o que veio pelo ar e grava ao lado da captura como
+    <captura>_recuperado_<nome do original>. None se nenhum arquivo da pasta bate.
+    """
+    pacotes, _ = prova.so_os_da_prova(metricas.ler_pacotes(saida_rx))
+    if not pacotes:
+        return None
+    melhor: tuple[int, Path, list[bytes]] | None = None
+    for item in listar_arquivos_do_professor(pasta_professor):
+        caminho = Path(item["caminho"])
+        try:
+            original, _ = prova.ler_arquivo(caminho)
+        except (OSError, ValueError):
+            continue
+        pontos = prova.aderencia(pacotes, original)
+        if pontos and (melhor is None or pontos > melhor[0]):
+            melhor = (pontos, caminho, original)
+    if melhor is None:
+        return None
+    _, caminho, original = melhor
+    r = prova.recuperar(pacotes, original)
+    dados_originais = caminho.read_bytes()
+    if caminho.suffix.lower() == ".txt" and prova.e_payloads_em_hexa(dados_originais):
+        refeito = "".join(p.hex() + "\n" for p in r.payloads).encode("ascii")
+    else:
+        refeito = b"".join(r.payloads)[: len(dados_originais)]
+    stem = saida_rx.name.removesuffix("_saida.txt")
+    destino = saida_rx.with_name(stem + MARCA_RECUPERADO + caminho.name)
+    destino.write_bytes(refeito)
+    texto = texto_legivel(refeito)
+    return {
+        "original": caminho.name, "pedacos": r.pedacos, "recebidos": r.recebidos,
+        "iguais": r.iguais, "identico": r.identico,
+        "percentual": round(100 * r.iguais / r.pedacos, 2),
+        "sha256": hashlib.sha256(refeito).hexdigest(),
+        "sha256_original": hashlib.sha256(dados_originais).hexdigest(),
+        "arquivo": destino,
+        "texto": None if texto is None else texto[:CARACTERES_DA_PREVIA],
+    }  # fmt: skip

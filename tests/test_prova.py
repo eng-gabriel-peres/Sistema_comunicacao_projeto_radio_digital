@@ -25,7 +25,7 @@ def test_fatiar_completa_o_ultimo_com_zeros() -> None:
         prova.fatiar(b"")
 
 
-def test_ler_arquivo_qualquer_e_txt_estrito(tmp_path: Path) -> None:
+def test_ler_arquivo_qualquer_e_txt_generico(tmp_path: Path) -> None:
     cifrado = tmp_path / "prova.enc"
     cifrado.write_bytes(bytes(range(200)))
     payloads, aviso = prova.ler_arquivo(cifrado)
@@ -33,12 +33,44 @@ def test_ler_arquivo_qualquer_e_txt_estrito(tmp_path: Path) -> None:
     exato = tmp_path / "payloads.bin"
     exato.write_bytes(bytes(256))
     assert prova.ler_arquivo(exato) == ([bytes(128), bytes(128)], None)
+    # .txt no formato do enunciado: um payload por linha
     texto = tmp_path / "payloads.txt"
-    texto.write_text(bytes(range(128)).hex() + "\n", encoding="utf-8")
-    assert prova.ler_arquivo(texto) == ([bytes(range(128))], None)
-    texto.write_text("abcd\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="tamanho"):
-        prova.ler_arquivo(texto)
+    texto.write_text(bytes(range(128)).hex() + "\r\n" + bytes(128).hex().upper() + "\n", "utf-8")
+    assert prova.ler_arquivo(texto) == ([bytes(range(128)), bytes(128)], None)
+    # .txt comum (o professor pode mandar só um texto): vai como bytes, como qualquer arquivo
+    comum = "Olá, professor! abcd\n".encode()
+    texto.write_bytes(comum)
+    payloads, aviso = prova.ler_arquivo(texto)
+    assert payloads == [comum + bytes(128 - len(comum))] and aviso is not None
+    texto.write_bytes(b"abcd\n")  # hexadecimal, mas não é um payload de 128
+    assert prova.ler_arquivo(texto)[0] == [b"abcd\n" + bytes(123)]
+    em_hexa = tmp_path / "hexa.bin"  # só o .txt é lido como payloads em hexadecimal
+    em_hexa.write_bytes(bytes(128).hex().encode())
+    assert prova.ler_arquivo(em_hexa)[0] == [b"0" * 128, b"0" * 128]
+    assert prova.e_payloads_em_hexa(bytes(128).hex().encode())
+    assert not prova.e_payloads_em_hexa(b"") and not prova.e_payloads_em_hexa(b"\xff\xfe")
+    assert not prova.e_payloads_em_hexa((bytes(128).hex() + "\n" + "g" * 256).encode())
+
+
+def test_recuperar_o_original_de_qualquer_volta() -> None:
+    original = [b"a" * 128, b"b" * 128, b"c" * 128]
+    # o TX repete em ciclo: a sequência s leva o pedaço s mod 3
+    pacotes = [
+        Pacote(0, b"a" * 128),
+        Pacote(1, b"X" * 128),  # a primeira volta do pedaço 1 chegou errada...
+        Pacote(4, b"b" * 128),  # ...e a segunda chegou certa
+        Pacote(8, b"c" * 128),
+    ]
+    r = prova.recuperar(pacotes, original)
+    assert r.payloads == original and (r.pedacos, r.recebidos, r.iguais) == (3, 3, 3)
+    assert r.identico
+    assert prova.aderencia(pacotes, original) == 3
+    so_a_errada = prova.recuperar([Pacote(1, b"X" * 128), Pacote(0, b"a" * 128)], original)
+    assert so_a_errada.payloads == [b"a" * 128, b"X" * 128, bytes(128)]  # o que não chegou: zeros
+    assert (so_a_errada.recebidos, so_a_errada.iguais) == (2, 1) and not so_a_errada.identico
+    assert prova.aderencia(pacotes, [b"z" * 128]) == 0 and prova.aderencia(pacotes, []) == 0
+    with pytest.raises(ValueError, match="vazio"):
+        prova.recuperar(pacotes, [])
 
 
 def test_repetir_ate_encher_a_janela() -> None:

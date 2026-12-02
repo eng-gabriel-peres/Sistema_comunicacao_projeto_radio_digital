@@ -5,6 +5,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const PAGINAS = {
   inicio: ["Início", "Visão geral e atalhos"],
+  arquivo: ["Arquivo do professor", "O arquivo que o TX transmite (e que o RX usa para conferir o que chegou)"],
   "prova-a": ["Prova A · velocidade", "Na sala: TX na mesa do professor, RX no fundo"],
   "prova-b": ["Prova B · alcance", "Área externa: metade do caminho (P1) e final (P2)"],
   alcance: ["Relatório de alcance", "Goodput e PER por distância, e a maior distância validada"],
@@ -12,12 +13,12 @@ const PAGINAS = {
   espectro: ["Espectro ao vivo", "O que o RTL está ouvindo agora"],
   galeria: ["Galeria", "Todas as figuras geradas pelo projeto"],
   calibracao: ["Calibração", "Erro de frequência do par Pluto + RTL"],
-  configuracao: ["Configuração", "Arquivo do professor, Pluto e diagnóstico"],
+  configuracao: ["Configuração", "Pluto e diagnóstico"],
   registro: ["Registro", "A saída completa dos scripts"],
 };
 const est = {
   papel: "tx", perfilA: "prova-a", desde: 0, tarefa: null, prefs: {},
-  ensaios: [], filtro: "", aberto: null, aoVivo: false, pagina: "inicio",
+  ensaios: [], filtro: "", aberto: null, aoVivo: false, pagina: "inicio", arquivo: null,
 };
 
 /* ---------- utilidades ---------- */
@@ -49,6 +50,17 @@ async function acao(rota, corpo, sucesso) {
 }
 const num = (v) => (v === "" || v === null || v === undefined ? null : Number(String(v).replace(",", ".")));
 const url = (caminho) => "/arquivo?c=" + encodeURIComponent(caminho);
+const BR = (v, casas = 1) => Number(v).toLocaleString("pt-BR", { maximumFractionDigits: casas });
+function tamanho(n) {
+  if (n < 1024) return `${n} bytes`;
+  if (n < 1024 * 1024) return `${BR(n / 1024)} KB`;
+  return `${BR(n / 1024 / 1024, 2)} MB`;
+}
+function duracao(s) {
+  if (s < 120) return `${BR(s, s < 10 ? 2 : 1)} s`;
+  const min = Math.floor(s / 60), seg = Math.round(s % 60);
+  return min < 120 ? `${min} min${seg ? " " + seg + " s" : ""}` : `${BR(s / 3600)} h`;
+}
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 /* ---------- navegação e papel ---------- */
@@ -64,12 +76,13 @@ function ir(pagina) {
   if (pagina === "alcance") carregarPosicoes();
   if (pagina === "calibracao") carregarCalibracao();
   if (pagina === "prova-b") carregarProvaB(false);
+  if (pagina === "arquivo" || pagina === "prova-a" || pagina === "prova-b") carregarArquivos();
 }
 function aplicarPapel(papel, salvar = true) {
   est.papel = papel;
   document.body.classList.toggle("papel-tx", papel === "tx");
   document.body.classList.toggle("papel-rx", papel === "rx");
-  $$("#papel button").forEach((b) => b.classList.toggle("ativo", b.dataset.papel === papel));
+  $$("button[data-papel]").forEach((b) => b.classList.toggle("ativo", b.dataset.papel === papel));
   if (salvar) acao("/api/preferencias", { papel });
 }
 function escolherPerfilA(perfil) {
@@ -84,7 +97,7 @@ function escolherPosicao(p) {
 /* ---------- ações das provas ---------- */
 function pedidoTx(prova, teste) {
   return {
-    arquivo: $("#arquivo").value.trim(), prova, perfil: prova === "a" ? est.perfilA : "prova-b",
+    arquivo: est.arquivo ? est.arquivo.caminho : "", prova, perfil: prova === "a" ? est.perfilA : "prova-b",
     ganho_db: 0, uri: $("#uri").value.trim(), teste, // potência total, sempre
     deslocamento_hz: prova === "b" ? num($("#deslocamento-b").value) : null,
   };
@@ -116,7 +129,7 @@ async function executar(nome, prova) {
 async function simular(prova) {
   const b = prova === "b";
   await acao("/api/simular", {
-    arquivo: $("#arquivo").value.trim(), prova, perfil: b ? "prova-b" : est.perfilA,
+    arquivo: est.arquivo ? est.arquivo.caminho : "", prova, perfil: b ? "prova-b" : est.perfilA,
     ebn0_db: num($(`#sim-ebn0-${prova}`).value), duracao_s: num($(`#sim-duracao-${prova}`).value),
     posicao: b ? $("#posicao-b").value.trim() : "sala", distancia_m: b ? num($("#distancia-b").value) : null,
   });
@@ -292,17 +305,39 @@ function desenharResultado(r) {
       <div class="cartao"><h3>Espectro do ensaio</h3><div class="grafico" id="g-espectro"></div></div>
       <div class="cartao"><h3>Pacotes aceitos por segundo</h3><div class="grafico" id="g-pacotes"></div></div>
     </div>
+    ${conferencia(r)}
     <div class="cartao">
-      <h3>Mensagem recebida</h3>
+      <h3>Pacotes recebidos, na ordem da sequência</h3>
       ${p ? `<p>${p.tamanho.toLocaleString("pt-BR")} bytes remontados na ordem da sequência · SHA-256</p><p class="hash">${p.sha256}</p><pre class="mensagem">${esc(p.hexa.join("\n"))}</pre>` : `<p class="mudo">Nenhum pacote recebido.</p>`}
       <div class="acoes">
-        ${r.arquivo_recebido ? `<a class="botao fantasma" href="${url(r.arquivo_recebido)}" download>Baixar o arquivo recebido</a>` : ""}
+        ${r.arquivo_recebido ? `<a class="botao fantasma" href="${url(r.arquivo_recebido)}" download>Baixar os pacotes em sequência</a>` : ""}
         <a class="botao fantasma" href="${url(r.relatorio)}" target="_blank">Relatório em texto</a>
       </div>
     </div>
     ${r.figura ? `<div class="cartao"><h3>Figura do relatório</h3><img class="figura" src="${url(r.figura)}" data-legenda="${esc(r.figura)}"></div>` : ""}`;
   if (r.espectro) grafico($("#g-espectro"), r.espectro.f_khz, r.espectro.db, { marcas: r.limites_banda_khz, rotuloX: "kHz do centro" });
   grafico($("#g-pacotes"), r.por_segundo.map((_, i) => i), r.por_segundo, { barras: true, rotuloX: "segundos" });
+}
+function conferencia(r) {
+  const c = r.conferencia;
+  if (!c) {
+    return r.previa ? `<div class="cartao conferencia vazia"><h3>Arquivo do professor recuperado</h3><p class="mudo">Para o painel refazer o arquivo e conferir byte a byte, coloque neste PC a mesma cópia que o TX transmitiu, na página <a data-ir="arquivo">Arquivo do professor</a>.</p></div>` : "";
+  }
+  const faltam = c.pedacos - c.iguais;
+  return `<div class="cartao conferencia ${c.identico ? "sim" : "parcial"}">
+    <div class="conferencia-topo">
+      <div><h3>Arquivo do professor recuperado</h3><p class="mudo">${esc(c.original)} · refeito só com o que chegou pelo ar</p></div>
+      <span class="pilula ${c.identico ? "sim" : "nao"}">${c.identico ? "IDÊNTICO AO ORIGINAL" : `FALTAM ${faltam.toLocaleString("pt-BR")} PEDAÇOS`}</span>
+    </div>
+    <div class="cartoes">
+      <div class="kpi principal"><span>Recuperado</span><b>${BR(c.percentual, 2)}%</b></div>
+      <div class="kpi"><span>Pedaços iguais</span><b>${c.iguais.toLocaleString("pt-BR")} de ${c.pedacos.toLocaleString("pt-BR")}</b></div>
+      <div class="kpi"><span>SHA-256</span><b class="pequeno">${c.sha256 === c.sha256_original ? "confere com o original" : "diferente do original"}</b></div>
+    </div>
+    <p class="hash">${c.sha256}</p>
+    ${c.texto !== null ? `<pre class="mensagem texto">${esc(c.texto)}</pre>` : ""}
+    <div class="acoes"><a class="botao" href="${url(c.arquivo)}" download="${esc(c.original)}">Baixar o arquivo recuperado</a></div>
+  </div>`;
 }
 const NOMES_PERFIL = { "prova-a-8psk": "8-PSK", "prova-a": "DQPSK", "prova-a-fec": "DQPSK + FEC" };
 function mostrarRecomendacao(texto, aplicar = false) {
@@ -415,17 +450,66 @@ async function carregarCalibracao(nova) {
   const img = $("#figura-calibracao");
   if (cal && cal.imagens.length) { img.src = url(cal.imagens[0].caminho); img.dataset.legenda = cal.imagens[0].caminho; img.classList.remove("escondido"); }
 }
-async function infoArquivo() {
-  const caminho = $("#arquivo").value.trim();
-  const r = caminho ? await acao("/api/info_arquivo?caminho=" + encodeURIComponent(caminho)) : null;
-  const i = r && r.info;
-  $("#info-arquivo").textContent = i ? `${i.nome}: ${i.tamanho.toLocaleString("pt-BR")} bytes = ${i.pacotes.toLocaleString("pt-BR")} pacotes de 128 bytes` : caminho ? "arquivo não encontrado" : "";
+async function carregarArquivos() {
+  const r = await acao("/api/arquivos");
+  if (!r) return;
+  est.arquivo = r.escolhido;
+  $("#pasta-professor").textContent = r.pasta;
+  const escolhido = r.escolhido && r.escolhido.caminho;
+  $("#lista-arquivos").innerHTML = r.arquivos.map((a) => `
+    <button class="arquivo-item ${a.caminho === escolhido ? "ativo" : ""}" data-caminho="${esc(a.caminho)}">
+      <b>${esc(a.nome)}</b><small>${tamanho(a.tamanho)} · ${a.pacotes.toLocaleString("pt-BR")} pacotes · ${new Date(a.modificado * 1000).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</small>
+    </button>`).join("") || `<p class="mudo">A pasta está vazia. Arraste o arquivo do professor para a caixa ao lado.</p>`;
+  $$("#lista-arquivos .arquivo-item").forEach((b) => b.addEventListener("click", async () => {
+    if (await acao("/api/usar_arquivo", { caminho: b.dataset.caminho })) carregarArquivos();
+  }));
+  desenharArquivoEscolhido(r.escolhido);
+  desenharArquivoAtual(r.escolhido);
+}
+function desenharArquivoAtual(i) {
+  $$(".arquivo-atual").forEach((el) => {
+    el.classList.toggle("falta", !i);
+    $(".nome-arquivo-atual", el).textContent = i ? i.nome : "Nenhum arquivo ainda";
+    $(".info-arquivo-atual", el).textContent = !i ? "Clique aqui e coloque o arquivo do professor" : i.erro ? i.erro : `${tamanho(i.tamanho)} · ${i.pacotes.toLocaleString("pt-BR")} pacotes de 128 bytes · ${i.tipo}`;
+  });
+}
+function desenharArquivoEscolhido(i) {
+  const el = $("#arquivo-escolhido");
+  if (!i) { el.innerHTML = `<h3>Arquivo da prova</h3><p class="mudo">Nenhum arquivo ainda. Arraste o arquivo do professor para a caixa acima.</p>`; return; }
+  if (i.erro) { el.innerHTML = `<h3>${esc(i.nome)}</h3><p class="aviso-texto">${esc(i.erro)}</p>`; return; }
+  const linhas = i.tempos.map((t) => `<tr><td><b>${esc(t.nome)}</b></td><td class="num">${BR(t.goodput_kbps)} kbit/s</td><td class="num">${duracao(t.envio_s)}</td>
+    <td>${t.fracao_em_60_s >= 1 ? `<span class="pilula sim">inteiro</span> ${BR(t.voltas_em_60_s)} vezes` : `<span class="pilula nao">${BR(100 * t.fracao_em_60_s)}%</span> do arquivo`}</td></tr>`).join("");
+  el.innerHTML = `
+    <div class="conferencia-topo"><div><h3>${esc(i.nome)}</h3><p class="mono">${esc(i.caminho)}</p></div><span class="pilula sim">ARQUIVO DA PROVA</span></div>
+    <div class="cartoes">
+      <div class="kpi principal"><span>Tamanho</span><b>${tamanho(i.tamanho)}</b></div>
+      <div class="kpi principal"><span>Pacotes de 128 bytes</span><b>${i.pacotes.toLocaleString("pt-BR")}</b></div>
+      <div class="kpi"><span>Como o TX lê</span><b class="pequeno">${esc(i.tipo)}</b></div>
+    </div>
+    ${i.aviso ? `<p class="mudo pequeno">${esc(i.aviso)}</p>` : ""}
+    <p class="hash">SHA-256 ${i.sha256}</p>
+    <h3 class="subtitulo">No ar, em cada perfil</h3>
+    <table class="tabela"><tr><th>Perfil</th><th>Goodput</th><th>O arquivo inteiro leva</th><th>Nos 60 s da prova vai</th></tr>${linhas}</table>
+    <h3 class="subtitulo">Começo do arquivo</h3>
+    <pre class="mensagem${i.texto !== null ? " texto" : ""}">${esc(i.texto !== null ? i.texto : i.hexa.join("\n"))}</pre>`;
+}
+async function enviarArquivo(f) {
+  if (!f) return;
+  avisar(`Copiando ${f.name} para a pasta do professor…`, true);
+  try {
+    const r = await fetch("/api/receber_arquivo", { method: "POST", headers: { "X-Nome": encodeURIComponent(f.name) }, body: f });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.erro || r.statusText);
+    avisar(`${f.name} está na pasta do professor e é o arquivo da prova`, true);
+    if (est.pagina !== "arquivo") ir("arquivo"); else carregarArquivos();
+  } catch (e) {
+    avisar("Não deu para copiar: " + e.message);
+  }
 }
 
 /* ---------- ligações ---------- */
 function ligar() {
-  $$("[data-ir]").forEach((el) => el.addEventListener("click", () => ir(el.dataset.ir)));
-  $$("#papel button").forEach((b) => b.addEventListener("click", () => aplicarPapel(b.dataset.papel)));
+  $$("button[data-papel]").forEach((b) => b.addEventListener("click", () => aplicarPapel(b.dataset.papel)));
   $$("#perfis-a button").forEach((b) => b.addEventListener("click", () => { escolherPerfilA(b.dataset.perfil); acao("/api/preferencias", { perfil_a: b.dataset.perfil }); }));
   $$("#posicoes-b button").forEach((b) => b.addEventListener("click", () => escolherPosicao(b.dataset.posicao)));
   $$("[data-acao]").forEach((b) => b.addEventListener("click", () => executar(b.dataset.acao, b.dataset.prova)));
@@ -436,6 +520,8 @@ function ligar() {
     desenharEnsaios();
   }));
   document.addEventListener("click", (ev) => {
+    const destino = ev.target.closest("[data-ir]");
+    if (destino) { ir(destino.dataset.ir); return; }
     const ensaio = ev.target.closest(".ensaio, .ensaio-link");
     if (ensaio) { abrirResultado(ensaio.dataset.relatorio); if (est.pagina !== "resultados") ir("resultados"); }
     const img = ev.target.closest("img[data-legenda]");
@@ -452,8 +538,18 @@ function ligar() {
   $("#botao-tom").addEventListener("click", () => acao("/api/tom", { freq_tom_hz: num($("#tom-freq").value), duracao_s: num($("#tom-duracao").value), uri: $("#uri").value.trim() }).then(atualizarEstado));
   $("#botao-calibrar").addEventListener("click", () => acao("/api/calibrar", { freq_tom_hz: num($("#cal-freq").value), minutos_ligado: num($("#cal-minutos").value) }).then(atualizarEstado));
   $("#botao-aplicar").addEventListener("click", async () => { const r = await acao("/api/aplicar_calibracao", { ppm: num($("#botao-aplicar").dataset.ppm) }, "Correção gravada no rtl.toml"); if (r) carregarCalibracao(); });
-  $("#botao-arquivo").addEventListener("click", async () => { const r = await acao("/api/escolher_arquivo", {}); if (r && r.arquivo) { $("#arquivo").value = r.arquivo; infoArquivo(); } });
-  $("#arquivo").addEventListener("change", () => { acao("/api/preferencias", { arquivo: $("#arquivo").value.trim() }); infoArquivo(); });
+  $("#entrada-arquivo").addEventListener("change", (ev) => { enviarArquivo(ev.target.files[0]); ev.target.value = ""; });
+  $("#botao-pasta").addEventListener("click", () => acao("/api/abrir_pasta", {}));
+  let arrastando = 0;
+  window.addEventListener("dragenter", (ev) => { ev.preventDefault(); arrastando++; document.body.classList.add("arrastando"); });
+  window.addEventListener("dragleave", () => { if (--arrastando <= 0) { arrastando = 0; document.body.classList.remove("arrastando"); } });
+  window.addEventListener("dragover", (ev) => ev.preventDefault());
+  window.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    arrastando = 0;
+    document.body.classList.remove("arrastando");
+    enviarArquivo(ev.dataTransfer && ev.dataTransfer.files[0]);
+  });
   $("#uri").addEventListener("change", () => acao("/api/preferencias", { uri: $("#uri").value.trim() }));
   $("#botao-pluto").addEventListener("click", async () => {
     avisar("Procurando o Pluto…", true);
@@ -476,9 +572,8 @@ async function iniciar() {
   escolherPerfilA(p.perfil_a || "prova-a");
   escolherPosicao("P1");
   carregarProvaB();
-  $("#arquivo").value = p.arquivo || "";
   $("#uri").value = p.uri || "";
-  infoArquivo();
+  carregarArquivos();
   ir("inicio");
   carregarEnsaios();
   atualizarEstado();
