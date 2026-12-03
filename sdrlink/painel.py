@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -500,22 +501,31 @@ def _resumos_da_pasta(pasta: Path) -> list[tuple[Path, dict[str, Any]]]:
     return [(c, _ler_json(c)) for c in arquivos[: prova.MAX_POSICOES]]
 
 
+SEM_REGUA = (
+    "falta a régua: informe a distância medida de outro ensaio desta pasta "
+    "(outra posição da prova B ou a sala da prova A)"
+)
+SEM_SINAL = "o sinal ficou fraco demais para medir o Eb/N0"
+
+
 def _estimativa(
     nome: str, c_n0: float | None, resumos: list[tuple[Path, dict[str, Any]]]
-) -> dict[str, Any] | None:
-    """A distância estimada de um ensaio pela referência da mesma pasta.
+) -> tuple[dict[str, Any] | None, str | None]:
+    """A distância estimada de um ensaio pela régua da mesma pasta, ou o motivo de não haver.
 
-    Só do mesmo tipo: ensaio de verdade com ensaio de verdade, simulação com simulação.
+    A régua é outro ensaio com distância medida (nunca o próprio), do mesmo tipo: ensaio de
+    verdade com ensaio de verdade, simulação com simulação.
     """
+    if c_n0 is None:
+        return None, SEM_SINAL
     simulado = nome.startswith("simulado")
     candidatos = [
         (c.name.removesuffix("_resumo.json"), _f(r.get("distancia_m")), _c_n0_do_resumo(r))
         for c, r in resumos
         if c.name.startswith("simulado") == simulado
     ]
-    ref = distancia.escolher_referencia(candidatos, excluir=nome)
-    e = distancia.estimar(c_n0, ref)
-    return None if e is None else asdict(e)
+    e = distancia.estimar(c_n0, distancia.escolher_referencia(candidatos, excluir=nome))
+    return (None, SEM_REGUA) if e is None else (asdict(e), None)
 
 
 def _f(valor: Any) -> float | None:
@@ -526,8 +536,9 @@ def posicoes_detalhadas(pasta: Path, raiz: Path) -> dict[str, Any]:
     """As posições da prova B da pasta, com os números de cada uma e a maior distância validada.
 
     É o que a página da prova B mostra enquanto a equipe se afasta: cada posição gravada,
-    se passou, e até onde o enlace já foi validado. Sem distância informada, a posição ganha
-    a distância estimada pelo sinal (sdrlink/distancia.py), se houver uma referência.
+    se passou, e até onde o enlace já foi validado. Toda posição ganha a distância estimada
+    pelo sinal (sdrlink/distancia.py), comparada com outro ensaio de distância medida; com a
+    distância medida ao lado, dá para ver quanto a estimativa acerta (03/12, 142 m na trena).
     """
     resumos = _resumos_da_pasta(pasta)
     linhas: list[dict[str, Any]] = []
@@ -538,17 +549,22 @@ def posicoes_detalhadas(pasta: Path, raiz: Path) -> dict[str, Any]:
         base = arquivo.name.removesuffix("_resumo.json")
         c_n0 = _c_n0_do_resumo(r)
         distancia_m = _f(r.get("distancia_m"))
+        estimada, motivo = _estimativa(base, c_n0, resumos)
         linhas.append({
             "nome": str(r.get("posicao") or base),
             "passou": passou, "distancia_m": distancia_m,
             "goodput_kbps": round(float(r.get("goodput_bps") or 0.0) / 1e3, 2),
             "per": r.get("per"), "pacotes": r.get("pacotes_unicos"), "ebn0_db": r.get("ebn0_db"),
             "c_n0": None if c_n0 is None else round(c_n0, 1),
-            "estimada": None if distancia_m is not None else _estimativa(base, c_n0, resumos),
+            "estimada": estimada, "motivo": motivo,
             "relatorio": relativo(arquivo.with_name(base + "_relatorio.md"), raiz),
         })  # fmt: skip
     validadas = [p["distancia_m"] for p in linhas if p["passou"] and p["distancia_m"] is not None]
-    estimadas = [p["estimada"]["metros"] for p in linhas if p["passou"] and p["estimada"]]
+    estimadas = [
+        p["estimada"]["metros"]
+        for p in linhas
+        if p["passou"] and p["estimada"] and p["distancia_m"] is None
+    ]
     return {
         "posicoes": linhas,
         "maior_distancia_m": max(validadas, default=None),
@@ -557,13 +573,40 @@ def posicoes_detalhadas(pasta: Path, raiz: Path) -> dict[str, Any]:
 
 
 def distancia_do_ensaio(relatorio: Path) -> dict[str, Any] | None:
-    """A distância estimada de um ensaio (None se ele já tem distância ou não há referência)."""
+    """A distância medida (se informada), a estimada pelo sinal e o motivo de não haver estimada.
+
+    None se o ensaio não tem resumo.
+    """
     base = relatorio.name.removesuffix("_relatorio.md")
     resumos = _resumos_da_pasta(relatorio.parent)
     este = next((r for c, r in resumos if c.name == base + "_resumo.json"), None)
-    if este is None or este.get("distancia_m") is not None:
+    if este is None:
         return None
-    return _estimativa(base, _c_n0_do_resumo(este), resumos)
+    estimada, motivo = _estimativa(base, _c_n0_do_resumo(este), resumos)
+    return {"medida": _f(este.get("distancia_m")), "estimada": estimada, "motivo": motivo}
+
+
+def gravar_distancia(relatorio: Path, distancia_m: float | None) -> None:
+    """Grava no resumo do ensaio a distância medida depois (trena, passos, mapa), ou apaga.
+
+    Antes de 03/12 a distância digitada no relatório de alcance só ia para o gráfico e as
+    estimativas nunca a viam.
+
+    Raises:
+        FileNotFoundError: o ensaio não tem resumo.
+        ValueError: distância negativa.
+    """
+    if distancia_m is not None and distancia_m < 0:
+        raise ValueError(f"distância negativa: {distancia_m}")
+    arquivo = relatorio.with_name(relatorio.name.removesuffix("_relatorio.md") + "_resumo.json")
+    if not arquivo.is_file():
+        raise FileNotFoundError(f"resumo não encontrado: {arquivo}")
+    resumo = _ler_json(arquivo)
+    resumo["distancia_m"] = distancia_m
+    quando = arquivo.stat()
+    arquivo.write_text(json.dumps(resumo, ensure_ascii=False, indent=2), encoding="utf-8")
+    # a hora do arquivo é a ordem das posições: gravar a distância não pode mudá-la
+    os.utime(arquivo, ns=(quando.st_atime_ns, quando.st_mtime_ns))
 
 
 def proxima_posicao(nomes: list[str]) -> str:

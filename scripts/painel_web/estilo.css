@@ -424,3 +424,8 @@ body.papel-tx .so-rx.recebendo.mostrar { display: block !important; }
 /* ---------- bloco 47: aviso sonoro ---------- */
 .chip-som { cursor: pointer; font: inherit; font-family: var(--mono); font-size: 12px; }
 .chip-som.ok { color: var(--verde-claro); border-color: rgba(34, 197, 94, 0.45); }
+
+/* ---------- bloco 49: distância medida e pelo sinal ---------- */
+.pelo-sinal { display: block; color: var(--mudo); font-size: 11.5px; }
+.linha-distancia { display: flex; gap: 6px; margin-top: 4px; }
+.linha-distancia input { width: 100%; min-width: 0; padding: 6px 8px; }

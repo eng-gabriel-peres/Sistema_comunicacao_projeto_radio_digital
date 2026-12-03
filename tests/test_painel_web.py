@@ -475,3 +475,30 @@ def test_avanco_da_decodificacao() -> None:
     )  # fmt: skip
     assert painel.avanco_da_linha("Decodificando...") is None
     assert painel.avanco_da_linha("RESULTADO: 694 pacotes") is None
+
+
+def test_servidor_grava_a_distancia_medida(servidor: Any) -> None:
+    _, base = servidor
+    pasta = config.RAIZ / "dados" / "prova" / f"_teste_distancia_{time.time_ns()}"
+    pasta.mkdir(parents=True)
+    try:
+        for n, (nome, ebn0) in enumerate((("prova_b_P1", 12.81), ("prova_b_P2", 6.81))):
+            resumo = {"prova": "b", "perfil": "prova-b", "posicao": nome[-2:], "ebn0_db": ebn0,
+                      "pacotes_unicos": 694, "per": 0.0, "goodput_bps": 11_840.0}  # fmt: skip
+            arquivo = pasta / f"{nome}_resumo.json"
+            arquivo.write_text(json.dumps(resumo), encoding="utf-8")
+            os.utime(arquivo, (1_000_000 + n, 1_000_000 + n))
+            (pasta / f"{nome}_relatorio.md").write_text("# relatório", encoding="utf-8")
+        p1 = painel.relativo(pasta / "prova_b_P1_relatorio.md", config.RAIZ)
+        status, r = _post(base, "/api/distancia", {"relatorio": p1, "distancia_m": "71"})
+        assert status == 200 and r["distancia"]["medida"] == 71.0, r
+        p2 = painel.relativo(pasta / "prova_b_P2_relatorio.md", config.RAIZ)
+        _, r = _post(base, "/api/distancia", {"relatorio": p2, "distancia_m": ""})
+        assert r["distancia"]["medida"] is None  # 6 dB abaixo da P1 a 71 m: cerca de 142 m
+        assert r["distancia"]["estimada"]["metros"] == pytest.approx(141.7, abs=0.5)
+        assert _post(base, "/api/distancia", {"relatorio": p1, "distancia_m": -3})[0] == 400
+        assert (
+            _post(base, "/api/distancia", {"relatorio": "../fora.md", "distancia_m": 1})[0] == 400
+        )
+    finally:
+        shutil.rmtree(pasta, ignore_errors=True)

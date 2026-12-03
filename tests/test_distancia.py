@@ -57,21 +57,63 @@ def test_posicoes_ganham_a_distancia_estimada(tmp_path: Path) -> None:
     d = painel.posicoes_detalhadas(pasta, tmp_path)
     por_nome = {p["nome"]: p for p in d["posicoes"]}
     assert list(por_nome) == ["P0", "P1", "P2", "P3", "P9"]
-    assert por_nome["P0"]["estimada"] is None  # medida vale mais que estimada
-    assert por_nome["P1"]["estimada"] is None and por_nome["P1"]["c_n0"] == pytest.approx(64.1)
+    # 03/12: a posição medida também ganha a estimada (pela outra régua), para comparar
+    assert por_nome["P0"]["distancia_m"] == 5.0
+    assert por_nome["P0"]["estimada"]["metros"] == pytest.approx(5.0, abs=0.1)
+    assert por_nome["P0"]["estimada"]["referencia"] == "prova_b_P1"
+    assert por_nome["P1"]["estimada"]["referencia"] == "prova_b_P0"  # nunca a própria
+    assert por_nome["P1"]["estimada"]["metros"] == pytest.approx(10.0, abs=0.1)
+    assert por_nome["P1"]["c_n0"] == pytest.approx(64.1)
     assert por_nome["P2"]["estimada"]["metros"] == pytest.approx(20.0, abs=0.2)
     assert por_nome["P2"]["estimada"]["referencia"] == "prova_b_P1"
     assert por_nome["P3"]["estimada"]["metros"] == pytest.approx(100.0, abs=0.5)
-    assert por_nome["P9"]["estimada"] is None
+    assert por_nome["P9"]["estimada"] is None and por_nome["P9"]["motivo"] == painel.SEM_REGUA
+    assert por_nome["P2"]["motivo"] is None
     assert d["maior_distancia_m"] == 10.0
-    assert d["maior_estimada_m"] == pytest.approx(20.0, abs=0.2)  # P3 não passou: não conta
-    estimada = painel.distancia_do_ensaio(pasta / "prova_b_P2_relatorio.md")
-    assert estimada is not None and estimada["metros"] == pytest.approx(20.0, abs=0.2)
+    assert d["maior_estimada_m"] == pytest.approx(20.0, abs=0.2)  # só as sem medida que passaram
+    p2 = painel.distancia_do_ensaio(pasta / "prova_b_P2_relatorio.md")
+    assert p2 is not None and p2["medida"] is None
+    assert p2["estimada"]["metros"] == pytest.approx(20.0, abs=0.2)
     # a sala (prova A) também ganha: o C/N0 não depende do perfil
     sala = painel.distancia_do_ensaio(pasta / "prova_a_sala_relatorio.md")
-    assert sala is not None and sala["metros"] < 10.0  # sinal mais forte que o da régua
-    assert painel.distancia_do_ensaio(pasta / "prova_b_P1_relatorio.md") is None  # já medida
+    assert sala is not None and sala["estimada"]["metros"] < 10.0  # sinal mais forte
+    p1 = painel.distancia_do_ensaio(pasta / "prova_b_P1_relatorio.md")
+    assert p1 is not None and p1["medida"] == 10.0 and p1["estimada"] is not None
     assert painel.distancia_do_ensaio(pasta / "nao_existe_relatorio.md") is None
+
+
+def test_sem_regua_ou_sem_sinal_diz_o_motivo(tmp_path: Path) -> None:
+    pasta = tmp_path / "dados" / "prova" / "hoje"
+    pasta.mkdir(parents=True)
+    _resumo(pasta, "prova_b_P2", 0, posicao="P2", ebn0_db=6.81)  # 03/12: a única posição
+    _resumo(pasta, "prova_b_P3", 1, posicao="P3", ebn0_db=None)
+    d = {p["nome"]: p for p in painel.posicoes_detalhadas(pasta, tmp_path)["posicoes"]}
+    assert d["P2"]["estimada"] is None and d["P2"]["motivo"] == painel.SEM_REGUA
+    assert d["P3"]["estimada"] is None and d["P3"]["motivo"] == painel.SEM_SINAL
+
+
+def test_gravar_distancia_depois_vira_regua(tmp_path: Path) -> None:
+    pasta = tmp_path / "dados" / "prova" / "hoje"
+    pasta.mkdir(parents=True)
+    _resumo(pasta, "prova_a_sala", 0, prova="a", perfil="prova-a", ebn0_db=20.39)
+    _resumo(pasta, "prova_b_P2", 1, posicao="P2", ebn0_db=6.81)
+    relatorio = pasta / "prova_b_P2_relatorio.md"
+    painel.gravar_distancia(relatorio, 142.0)  # a trena de 03/12
+    p2 = painel.distancia_do_ensaio(relatorio)
+    assert p2 is not None and p2["medida"] == 142.0
+    assert p2["estimada"] is None and p2["motivo"] == painel.SEM_REGUA  # a sala não tem medida
+    sala = painel.distancia_do_ensaio(pasta / "prova_a_sala_relatorio.md")
+    assert sala is not None and sala["estimada"]["referencia"] == "prova_b_P2"
+    assert sala["estimada"]["metros"] == pytest.approx(142 / 10 ** ((81.74 - 50.89) / 20), rel=0.02)
+    # a ordem das posições (a hora do arquivo) não muda ao gravar
+    assert (pasta / "prova_b_P2_resumo.json").stat().st_mtime == 1_000_001
+    painel.gravar_distancia(relatorio, None)
+    p2 = painel.distancia_do_ensaio(relatorio)
+    assert p2 is not None and p2["medida"] is None
+    with pytest.raises(ValueError, match="negativa"):
+        painel.gravar_distancia(relatorio, -1.0)
+    with pytest.raises(FileNotFoundError):
+        painel.gravar_distancia(pasta / "nao_existe_relatorio.md", 10.0)
 
 
 def test_trecho_no_ar_de_um_texto(tmp_path: Path) -> None:

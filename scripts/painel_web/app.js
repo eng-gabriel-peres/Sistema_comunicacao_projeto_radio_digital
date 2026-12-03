@@ -110,7 +110,7 @@ function pedidoRx(prova, teste) {
     prova, perfil: b ? "prova-b" : est.perfilA, teste,
     ganho_db: num($(b ? "#ganho-rx-b" : "#ganho-rx-a").value),
     posicao: b ? $("#posicao-b").value.trim() : null,
-    distancia_m: b ? num($("#distancia-b").value) : null,
+    distancia_m: num($(b ? "#distancia-b" : "#distancia-a").value),
     deslocamento_hz: b ? num($("#deslocamento-b").value) : null,
   };
 }
@@ -329,9 +329,12 @@ function desenharResultado(r) {
   const c = r.cartoes;
   const principais = ["Goodput", "PER", "Pacotes recebidos"];
   const classe = (k) => (k === "PER" && !r.passou ? "kpi ruim" : principais.includes(k) ? "kpi principal" : "kpi");
-  const de = r.distancia_estimada;
-  const kpis = Object.entries(c).map(([k, v]) => `<div class="${classe(k)}"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join("") +
-    (de ? `<div class="kpi principal" title="régua: ${esc(de.referencia)}"><span>Distância estimada</span><b>≈ ${BR(de.metros, 0)} m</b><small>${BR(de.minimo, 0)} a ${BR(de.maximo, 0)} m, pelo sinal</small></div>` : "");
+  const d = r.distancia || {};
+  const de = d.estimada;
+  const kpis = Object.entries(c).filter(([k]) => k !== "Distância").map(([k, v]) => `<div class="${classe(k)}"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join("") +
+    `<div class="kpi"><span>Distância medida (m)</span><div class="linha-distancia"><input id="distancia-medida" type="number" step="any" min="0" value="${d.medida ?? ""}" placeholder="trena, passos, mapa"><button class="botao fantasma mini" id="salvar-distancia">Gravar</button></div></div>` +
+    (de ? `<div class="kpi principal" title="régua: ${esc(de.referencia)}"><span>Distância pelo sinal</span><b>≈ ${BR(de.metros, 0)} m</b><small>${BR(de.minimo, 0)} a ${BR(de.maximo, 0)} m${d.medida !== null && d.medida !== undefined ? ` · medida: ${BR(d.medida)} m` : ""}</small></div>`
+      : `<div class="kpi"><span>Distância pelo sinal</span><b>-</b><small>${esc(d.motivo || "")}</small></div>`);
   const p = r.previa;
   $("#painel-resultado").innerHTML = `
     <div class="veredito ${r.passou ? "sim" : "nao"}">
@@ -355,6 +358,7 @@ function desenharResultado(r) {
       </div>
     </div>
     ${r.figura ? `<div class="cartao"><h3>Figura do relatório</h3><img class="figura" src="${url(r.figura)}" data-legenda="${esc(r.figura)}"></div>` : ""}`;
+  $("#salvar-distancia").addEventListener("click", () => gravarDistancia(r.relatorio, $("#distancia-medida").value, true));
   if (r.espectro) grafico($("#g-espectro"), r.espectro.f_khz, r.espectro.db, { marcas: r.limites_banda_khz, rotuloX: "kHz do centro" });
   grafico($("#g-pacotes"), r.por_segundo.map((_, i) => i), r.por_segundo, { barras: true, rotuloX: "segundos" });
 }
@@ -425,9 +429,13 @@ function desenharResumoA() {
     <div class="kpi ensaio-link" data-relatorio="${esc(e.relatorio)}"><span>Ensaio${sim}</span><b class="pequeno">${esc(e.nome)}</b></div>`;
 }
 function textoDistancia(p) {
-  if (p.distancia_m !== null) return `${BR(p.distancia_m)} m`;
   const e = p.estimada;
-  return e ? `<span title="faixa provável ${BR(e.minimo, 0)} a ${BR(e.maximo, 0)} m; régua: ${esc(e.referencia)}">≈ ${BR(e.metros, 0)} m</span>` : "-";
+  const faixa = e ? `faixa provável ${BR(e.minimo, 0)} a ${BR(e.maximo, 0)} m; régua: ${esc(e.referencia)}` : "";
+  if (p.distancia_m !== null) {
+    return `<b>${BR(p.distancia_m)} m</b>` + (e ? `<small class="pelo-sinal" title="${faixa}">pelo sinal ≈ ${BR(e.metros, 0)} m</small>` : "");
+  }
+  if (e) return `<span title="${faixa}">≈ ${BR(e.metros, 0)} m</span>`;
+  return `<span class="mudo" title="${esc(p.motivo || "")}">-</span>`;
 }
 async function carregarProvaB(trocarPosicao = true) {
   const r = await acao("/api/posicoes");
@@ -485,8 +493,9 @@ async function carregarPosicoes(depoisDoRelatorio = false) {
   const r = await acao("/api/posicoes?pasta=" + encodeURIComponent($("#pasta-alcance").value));
   if (!r) return;
   $("#tabela-posicoes").innerHTML = `<tr><th>Posição</th><th>Resultado</th><th>Distância (m)</th></tr>` +
-    (r.posicoes.map((p) => `<tr><td><b>${esc(p.nome)}</b></td><td><span class="pilula ${p.passou ? "sim" : "nao"}">${p.passou ? "PASSOU" : "não passou"}</span></td><td><input data-posicao="${esc(p.nome)}" data-estimada="${p.estimada ? Math.round(p.estimada.metros) : ""}" type="number" step="any" value="${p.distancia_m ?? ""}" placeholder="${p.estimada ? "≈ " + Math.round(p.estimada.metros) + " (estimada)" : ""}"></td></tr>`).join("") ||
+    (r.posicoes.map((p) => `<tr><td><b>${esc(p.nome)}</b></td><td><span class="pilula ${p.passou ? "sim" : "nao"}">${p.passou ? "PASSOU" : "não passou"}</span></td><td><input data-posicao="${esc(p.nome)}" data-relatorio="${esc(p.relatorio)}" data-estimada="${p.estimada ? Math.round(p.estimada.metros) : ""}" type="number" step="any" value="${p.distancia_m ?? ""}" placeholder="${p.estimada ? "≈ " + Math.round(p.estimada.metros) + " (estimada)" : ""}"></td></tr>`).join("") ||
       `<tr><td colspan="3" class="mudo">Nenhuma posição da prova B nesta pasta.</td></tr>`);
+  $$("#tabela-posicoes input").forEach((i) => i.addEventListener("change", () => gravarDistancia(i.dataset.relatorio, i.value)));
   const img = $("#figura-alcance");
   img.classList.toggle("escondido", !r.figura);
   if (r.figura) { img.src = url(r.figura) + "&t=" + Date.now(); img.dataset.legenda = r.figura; }
@@ -812,3 +821,12 @@ $("#chip-som").addEventListener("click", () => {
   if (somLigado) tocar("pronto"); // ao ligar, toca o aviso para conferir o volume
 });
 desenharSom();
+
+/* ---------- distância medida: gravada no ensaio, vira régua para os outros ---------- */
+async function gravarDistancia(relatorio, valor, reabrir = false) {
+  const r = await acao("/api/distancia", { relatorio, distancia_m: valor === "" ? null : num(valor) },
+    valor === "" ? "Distância apagada" : `Distância de ${valor} m gravada no ensaio`);
+  if (!r) return;
+  carregarProvaB(false);
+  if (reabrir) abrirResultado(relatorio);
+}
