@@ -185,7 +185,7 @@ label { display: flex; flex-direction: column; gap: 6px; color: var(--mudo); fon
 .perfis button b { display: block; font-size: 16px; }
 .perfis button small { color: var(--mudo); }
 .perfis button.ativo { border-color: var(--verde); background: var(--verde-suave); box-shadow: 0 0 0 1px var(--verde) inset, 0 8px 24px rgba(34, 197, 94, 0.15); }
-.perfis button.recomendado::after { content: "recomendado"; float: right; font-size: 10.5px; padding: 2px 8px; border-radius: 99px; background: var(--verde); color: #03130a; font-weight: 700; }
+.perfis button.recomendado::after { content: "recomendado pelo sinal"; float: right; font-size: 10.5px; padding: 2px 8px; border-radius: 99px; background: var(--verde); color: #03130a; font-weight: 700; }
 .recomendacao { margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: var(--azul-suave); border: 1px solid rgba(56, 189, 248, 0.3); color: #bae6fd; }
 
 /* ---------- resultados ---------- */
@@ -434,3 +434,7 @@ body.papel-tx .so-rx.recebendo.mostrar { display: block !important; }
 .botao.perigo { color: #fca5a5; border-color: rgba(239, 68, 68, 0.45); }
 .botao.perigo:hover { background: var(--vermelho-suave); }
 .botao:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* ---------- bloco 51: recomendação pelo sinal × perfil escolhido ---------- */
+.legenda-perfis { margin: 8px 0 0; }
+.aviso-escolha { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--laranja-suave); border: 1px solid rgba(245, 158, 11, 0.45); color: #fde68a; }
