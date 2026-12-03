@@ -508,7 +508,7 @@ def rota_resultado(_: Manipulador, q: dict[str, Any]) -> dict[str, Any]:
         saida["espectro"] = {"f_khz": f, "db": db}
     saida["relatorio"] = painel.relativo(relatorio, RAIZ)
     saida["diagnostico"] = painel.diagnostico_do_ensaio(relatorio, RAIZ / "dados" / "prova", RAIZ)
-    saida["distancia_estimada"] = painel.distancia_do_ensaio(relatorio)
+    saida["distancia"] = painel.distancia_do_ensaio(relatorio)
     saida["conferencia"] = None
     if resultado.saida is not None:
         conferencia = painel.conferir_recebido(resultado.saida, PASTA_DO_PROFESSOR)
@@ -531,6 +531,13 @@ def rota_posicoes(_: Manipulador, q: dict[str, Any]) -> dict[str, Any]:
         "proxima": painel.proxima_posicao([p["nome"] for p in dados["posicoes"]]),
         "figura": painel.relativo(alcance, RAIZ) if alcance.is_file() else None,
     }
+
+
+def rota_distancia(_: Manipulador, d: dict[str, Any]) -> dict[str, Any]:
+    """Grava a distância medida de um ensaio (vazio apaga) e devolve as distâncias dele."""
+    relatorio = painel.caminho_seguro(RAIZ, str(d["relatorio"]))
+    painel.gravar_distancia(relatorio, _numero(d, "distancia_m"))
+    return {"distancia": painel.distancia_do_ensaio(relatorio)}
 
 
 def rota_simular(_: Manipulador, d: dict[str, Any]) -> dict[str, Any]:
@@ -581,7 +588,7 @@ ROTAS_POST: dict[str, Rota] = {
     "/api/aplicar_calibracao": rota_aplicar_calibracao, "/api/ambiente": rota_ambiente,
     "/api/parar": rota_parar, "/api/ao_vivo": rota_ao_vivo, "/api/alcance": rota_alcance,
     "/api/simular": rota_simular, "/api/usar_arquivo": rota_usar_arquivo,
-    "/api/abrir_pasta": rota_abrir_pasta,
+    "/api/abrir_pasta": rota_abrir_pasta, "/api/distancia": rota_distancia,
 }  # fmt: skip
 
 
