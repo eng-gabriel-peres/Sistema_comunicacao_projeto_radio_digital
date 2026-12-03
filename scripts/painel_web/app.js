@@ -19,6 +19,7 @@ const PAGINAS = {
 const est = {
   papel: "tx", perfilA: "prova-a", desde: 0, tarefa: null, prefs: {},
   ensaios: [], filtro: "", aberto: null, aoVivo: false, pagina: "inicio", arquivo: null,
+  recomendacao: { perfil: null, relatorio: null },
   tarefaId: null, log: [],
 };
 const MAX_LOG = 400, LINHAS_NA_PAGINA = 16;
@@ -91,6 +92,7 @@ function aplicarPapel(papel, salvar = true) {
 function escolherPerfilA(perfil) {
   est.perfilA = perfil;
   $$("#perfis-a button").forEach((b) => b.classList.toggle("ativo", b.dataset.perfil === perfil));
+  desenharEscolhaContraSinal();
 }
 function escolherPosicao(p) {
   $("#posicao-b").value = p;
@@ -306,6 +308,7 @@ async function carregarEnsaios() {
   if (!est.aberto && r.ensaios.length) abrirResultado(r.ensaios[0].relatorio);
   desenharInicio();
   desenharResumoA();
+  carregarRecomendacaoA();
 }
 function desenharEnsaios() {
   const lista = est.ensaios.filter((e) => !est.filtro || e.prova === est.filtro);
@@ -324,7 +327,18 @@ async function abrirResultado(relatorio, aplicarRecomendacao = false) {
   const r = await acao("/api/resultado?relatorio=" + encodeURIComponent(relatorio));
   if (!r) return;
   desenharResultado(r);
-  if (r.prova === "a" && /--perfil (\S+)/.test(r.recomendacao)) mostrarRecomendacao(r.recomendacao, aplicarRecomendacao);
+  const maisNovoA = est.ensaios.find((e) => e.prova === "a");
+  const valeComoRecomendacao = aplicarRecomendacao || !maisNovoA || maisNovoA.relatorio === relatorio;
+  if (r.prova === "a" && valeComoRecomendacao && /--perfil (\S+)/.test(r.recomendacao)) {
+    mostrarRecomendacao(r.recomendacao, aplicarRecomendacao, relatorio, r.perfil);
+  }
+}
+// ao abrir o painel, a recomendação vem do ensaio mais recente da prova A (sem abrir o resultado)
+async function carregarRecomendacaoA() {
+  const maisNovoA = est.ensaios.find((e) => e.prova === "a");
+  if (!maisNovoA || est.recomendacao.relatorio === maisNovoA.relatorio) return;
+  const r = await api("/api/resultado?relatorio=" + encodeURIComponent(maisNovoA.relatorio)).catch(() => null);
+  if (r && /--perfil (\S+)/.test(r.recomendacao)) mostrarRecomendacao(r.recomendacao, false, maisNovoA.relatorio, r.perfil);
 }
 function desenharResultado(r) {
   const c = r.cartoes;
@@ -403,18 +417,41 @@ function conferencia(r) {
 // as frases dos scripts falam em --perfil X; no painel, o nome do perfil
 const amigavel = (texto) => String(texto).replace(/use --perfil (\S+)/g, (_, p) => `use ${NOMES_PERFIL[p] || p}`);
 const NOMES_PERFIL = { "prova-a-8psk": "8-PSK", "prova-a": "DQPSK", "prova-a-fec": "DQPSK + FEC" };
-function mostrarRecomendacao(texto, aplicar = false) {
+// de onde veio a medida: "teste rápido (8-PSK, 09:54)" ou "ensaio (DQPSK + FEC, 10:25)"
+function origemDaMedida(relatorio, perfil) {
+  const nome = (relatorio || "").split("/").pop();
+  const hora = /_\d{8}_(\d{2})(\d{2})\d{2}_relatorio\.md$/.exec(nome);
+  const tipo = nome.startsWith("teste_") ? "Último teste rápido" : "Último ensaio";
+  const detalhes = [NOMES_PERFIL[perfil] || perfil, hora ? `${hora[1]}:${hora[2]}` : ""].filter(Boolean).join(", ");
+  return detalhes ? `${tipo} (${detalhes})` : tipo;
+}
+function mostrarRecomendacao(texto, aplicar = false, relatorio = "", perfil = "") {
   const m = /--perfil (\S+)/.exec(texto);
+  est.recomendacao = { perfil: m ? m[1] : null, relatorio };
   $$("#perfis-a button").forEach((b) => b.classList.toggle("recomendado", m && b.dataset.perfil === m[1]));
   const el = $("#recomendacao-a");
+  const origem = origemDaMedida(relatorio, perfil);
   if (aplicar && m) {
     escolherPerfilA(m[1]);
     acao("/api/preferencias", { perfil_a: m[1] });
-    el.innerHTML = `<div class="instrucao">Use <b>${NOMES_PERFIL[m[1]] || m[1]}</b> no ensaio que vale. ${est.papel === "rx" ? "Diga ao TX para escolher o mesmo perfil." : ""}<br><small>${esc(amigavel(texto))}</small></div>`;
+    el.innerHTML = `<div class="instrucao">Use <b>${NOMES_PERFIL[m[1]] || m[1]}</b> no ensaio que vale. ${est.papel === "rx" ? "Diga ao TX para escolher o mesmo perfil." : ""}<br><small>${esc(origem)}: ${esc(amigavel(texto))}</small></div>`;
   } else {
-    el.textContent = "Último teste: " + amigavel(texto);
+    el.innerHTML = `<span>${esc(origem)}: ${esc(amigavel(texto))}</span>`;
   }
   el.classList.remove("escondido");
+  desenharEscolhaContraSinal();
+}
+// escolheu um perfil acima do que o sinal medido aguenta: avisa (a borda verde é a escolha)
+const ORDEM_PERFIS_A = ["prova-a-fec", "prova-a", "prova-a-8psk"];
+function desenharEscolhaContraSinal() {
+  const el = $("#recomendacao-a");
+  const aviso = $("#aviso-escolha", el);
+  if (aviso) aviso.remove();
+  const rec = est.recomendacao && est.recomendacao.perfil;
+  if (!rec || !est.perfilA || el.classList.contains("escondido")) return;
+  if (ORDEM_PERFIS_A.indexOf(est.perfilA) > ORDEM_PERFIS_A.indexOf(rec)) {
+    el.insertAdjacentHTML("beforeend", `<div id="aviso-escolha" class="aviso-escolha">Escolhido: <b>${NOMES_PERFIL[est.perfilA]}</b>, acima do que o sinal medido aguenta (<b>${NOMES_PERFIL[rec]}</b>): o ensaio pode não passar. Rode o teste rápido de novo com as antenas na posição final.</div>`);
+  }
 }
 function desenharResumoA() {
   const daSala = est.ensaios.filter((x) => x.prova === "a" && !x.nome.startsWith("teste_a"));
