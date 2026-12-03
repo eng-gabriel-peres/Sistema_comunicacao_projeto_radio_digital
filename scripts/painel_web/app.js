@@ -77,6 +77,7 @@ function ir(pagina) {
   if (pagina === "galeria") carregarGaleria();
   if (pagina === "alcance") carregarPosicoes();
   if (pagina === "calibracao") carregarCalibracao();
+  if (pagina === "configuracao") carregarEspaco();
   if (pagina === "prova-b") carregarProvaB(false);
   if (pagina === "arquivo" || pagina === "prova-a" || pagina === "prova-b") carregarArquivos();
 }
@@ -360,6 +361,7 @@ function desenharResultado(r) {
     ${r.figura ? `<div class="cartao"><h3>Figura do relatório</h3><img class="figura" src="${url(r.figura)}" data-legenda="${esc(r.figura)}"></div>` : ""}`;
   $("#salvar-distancia").addEventListener("click", () => gravarDistancia(r.relatorio, $("#distancia-medida").value, true));
   if (r.espectro) grafico($("#g-espectro"), r.espectro.f_khz, r.espectro.db, { marcas: r.limites_banda_khz, rotuloX: "kHz do centro" });
+  else $("#g-espectro").innerHTML = `<p class="mudo">A gravação foi apagada para liberar espaço; o espectro do ensaio está na figura do relatório, abaixo.</p>`;
   grafico($("#g-pacotes"), r.por_segundo.map((_, i) => i), r.por_segundo, { barras: true, rotuloX: "segundos" });
 }
 const ICONES = { ok: "✓", alerta: "!", erro: "✕", info: "i" };
@@ -830,3 +832,29 @@ async function gravarDistancia(relatorio, valor, reabrir = false) {
   carregarProvaB(false);
   if (reabrir) abrirResultado(relatorio);
 }
+
+/* ---------- espaço em disco: apagar gravações já decodificadas ---------- */
+const GB = (b) => `${BR(b / 1e9, 1)} GB`;
+async function carregarEspaco() {
+  const r = await acao("/api/espaco");
+  if (!r) return;
+  $("#espaco-info").textContent = r.gravacoes
+    ? `${r.gravacoes} gravações já decodificadas ocupam ${GB(r.bytes)} (${r.de_hoje} de hoje, ${GB(r.bytes_de_hoje)}).`
+    : "Nenhuma gravação decodificada ocupando espaço.";
+  $("#liberar-antigas").disabled = r.gravacoes - r.de_hoje === 0;
+  $("#liberar-todas").disabled = r.gravacoes === 0;
+}
+async function liberar(incluirHoje) {
+  const r0 = await acao("/api/espaco");
+  if (!r0) return;
+  const n = incluirHoje ? r0.gravacoes : r0.gravacoes - r0.de_hoje;
+  const b = incluirHoje ? r0.bytes : r0.bytes - r0.bytes_de_hoje;
+  const aviso = `Apagar ${n} gravações (${GB(b)})?\n\nOs resultados, relatórios, gráficos e o arquivo recuperado ficam. ` +
+    "Não dá para desfazer: essas gravações não poderão mais ser reprocessadas com outro perfil.";
+  if (!n || !confirm(aviso)) return;
+  const r = await acao("/api/liberar", { incluir_hoje: incluirHoje });
+  if (r) avisar(`${r.apagadas} gravações apagadas: ${GB(r.bytes)} liberados`, true);
+  carregarEspaco();
+}
+$("#liberar-antigas").addEventListener("click", () => liberar(false));
+$("#liberar-todas").addEventListener("click", () => liberar(true));

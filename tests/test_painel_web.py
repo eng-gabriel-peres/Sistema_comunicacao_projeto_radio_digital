@@ -502,3 +502,46 @@ def test_servidor_grava_a_distancia_medida(servidor: Any) -> None:
         )
     finally:
         shutil.rmtree(pasta, ignore_errors=True)
+
+
+def test_liberar_espaco_apaga_so_gravacoes_decodificadas(tmp_path: Path) -> None:
+    provas = tmp_path / "dados" / "prova"
+    for pasta, nome, decodificada in (
+        ("20261126", "prova_a_1", True),
+        ("20261126", "prova_b_P1_2", False),  # sem resumo: não foi decodificada, fica
+        ("20261203", "prova_a_3", True),  # de hoje
+    ):
+        (provas / pasta).mkdir(parents=True, exist_ok=True)
+        (provas / pasta / f"{nome}.npy").write_bytes(b"x" * 1000)
+        if decodificada:
+            (provas / pasta / f"{nome}_resumo.json").write_text("{}", encoding="utf-8")
+            (provas / pasta / f"{nome}_relatorio.png").write_bytes(b"png")
+    assert [c.name for c in painel.gravacoes_decodificadas(provas)] == [
+        "prova_a_1.npy",
+        "prova_a_3.npy",
+    ]
+    assert painel.espaco_das_gravacoes(provas, "20261203") == {
+        "gravacoes": 2, "bytes": 2000, "de_hoje": 1, "bytes_de_hoje": 1000,
+    }  # fmt: skip
+    assert painel.liberar_espaco(provas, "20261203", incluir_hoje=False) == {
+        "apagadas": 1,
+        "bytes": 1000,
+    }
+    assert not (provas / "20261126" / "prova_a_1.npy").exists()
+    assert (provas / "20261126" / "prova_a_1_resumo.json").exists()  # o resultado fica
+    assert (provas / "20261126" / "prova_a_1_relatorio.png").exists()
+    assert (provas / "20261126" / "prova_b_P1_2.npy").exists()  # sem resultado: fica
+    assert (provas / "20261203" / "prova_a_3.npy").exists()  # hoje: fica
+    assert painel.liberar_espaco(provas, "20261203", incluir_hoje=True) == {
+        "apagadas": 1,
+        "bytes": 1000,
+    }
+    assert not (provas / "20261203" / "prova_a_3.npy").exists()
+    assert painel.espaco_das_gravacoes(provas, "20261203")["gravacoes"] == 0
+
+
+def test_servidor_mostra_o_espaco(servidor: Any) -> None:
+    _, base = servidor
+    status, corpo = _get(base, "/api/espaco")
+    r = json.loads(corpo)
+    assert status == 200 and set(r) == {"gravacoes", "bytes", "de_hoje", "bytes_de_hoje"}

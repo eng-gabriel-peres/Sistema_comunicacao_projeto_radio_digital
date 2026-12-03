@@ -429,3 +429,8 @@ body.papel-tx .so-rx.recebendo.mostrar { display: block !important; }
 .pelo-sinal { display: block; color: var(--mudo); font-size: 11.5px; }
 .linha-distancia { display: flex; gap: 6px; margin-top: 4px; }
 .linha-distancia input { width: 100%; min-width: 0; padding: 6px 8px; }
+
+/* ---------- bloco 50: espaço em disco ---------- */
+.botao.perigo { color: #fca5a5; border-color: rgba(239, 68, 68, 0.45); }
+.botao.perigo:hover { background: var(--vermelho-suave); }
+.botao:disabled { opacity: 0.45; cursor: not-allowed; }
