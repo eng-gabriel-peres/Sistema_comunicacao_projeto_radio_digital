@@ -540,6 +540,20 @@ def rota_distancia(_: Manipulador, d: dict[str, Any]) -> dict[str, Any]:
     return {"distancia": painel.distancia_do_ensaio(relatorio)}
 
 
+def rota_espaco(_: Manipulador, __: dict[str, Any]) -> dict[str, Any]:
+    """Quanto as gravações já decodificadas ocupam."""
+    return painel.espaco_das_gravacoes(RAIZ / "dados" / "prova", pasta_de_hoje().name)
+
+
+def rota_liberar(_: Manipulador, d: dict[str, Any]) -> dict[str, Any]:
+    """Apaga as gravações decodificadas (as de hoje só se pedido); os resultados ficam."""
+    if ESTADO.tarefa is not None and ESTADO.tarefa.rodando:
+        raise RuntimeError("espere a tarefa que está rodando terminar")
+    provas = RAIZ / "dados" / "prova"
+    feito = painel.liberar_espaco(provas, pasta_de_hoje().name, bool(d.get("incluir_hoje")))
+    return {**feito, **painel.espaco_das_gravacoes(provas, pasta_de_hoje().name)}
+
+
 def rota_simular(_: Manipulador, d: dict[str, Any]) -> dict[str, Any]:
     """Começa um ensaio simulado (sem rádio): o TX gera, o canal soma ruído, o RX decodifica."""
     arquivo = _arquivo_do_pedido(d)
@@ -579,7 +593,7 @@ ROTAS_GET: dict[str, Rota] = {
     "/api/estado": rota_estado, "/api/quadro_ao_vivo": rota_quadro_ao_vivo,
     "/api/ensaios": rota_ensaios, "/api/resultado": rota_resultado,
     "/api/posicoes": rota_posicoes, "/api/imagens": rota_imagens,
-    "/api/arquivos": rota_arquivos, "/api/trecho": rota_trecho,
+    "/api/arquivos": rota_arquivos, "/api/trecho": rota_trecho, "/api/espaco": rota_espaco,
 }  # fmt: skip
 ROTAS_POST: dict[str, Rota] = {
     "/api/preferencias": rota_preferencias, "/api/plutos": rota_plutos,
@@ -589,6 +603,7 @@ ROTAS_POST: dict[str, Rota] = {
     "/api/parar": rota_parar, "/api/ao_vivo": rota_ao_vivo, "/api/alcance": rota_alcance,
     "/api/simular": rota_simular, "/api/usar_arquivo": rota_usar_arquivo,
     "/api/abrir_pasta": rota_abrir_pasta, "/api/distancia": rota_distancia,
+    "/api/liberar": rota_liberar,
 }  # fmt: skip
 
 

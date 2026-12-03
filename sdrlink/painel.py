@@ -894,3 +894,48 @@ def trecho_no_ar(caminho: Path, enviados: int) -> dict[str, Any]:
             })  # fmt: skip
     return {"pacotes": n, "atual": atual, "volta": enviados // n + 1, "texto": e_texto,
             "trechos": trechos}  # fmt: skip
+
+
+# ---------------------------------------------------------------------------
+# Espaço em disco (bloco 50): as gravações de ensaios já decodificados
+# ---------------------------------------------------------------------------
+
+
+def gravacoes_decodificadas(pasta_provas: Path) -> list[Path]:
+    """As gravações (.npy) que já têm resultado: o <captura>_resumo.json existe ao lado.
+
+    Cada gravação de 70 s ocupa cerca de 1,1 GB. Depois de decodificada, o resultado
+    (resumo, registro, relatório com o espectro, saída e arquivo remontado) não depende
+    mais dela; ela só serve para reprocessar com outro perfil.
+    """
+    return sorted(
+        c for c in pasta_provas.glob("*/*.npy")
+        if c.with_name(c.stem + "_resumo.json").is_file()
+    )  # fmt: skip
+
+
+def espaco_das_gravacoes(pasta_provas: Path, hoje: str) -> dict[str, Any]:
+    """Quantas gravações decodificadas há e quanto ocupam, separando as da pasta de hoje."""
+    gravacoes = gravacoes_decodificadas(pasta_provas)
+    de_hoje = [c for c in gravacoes if c.parent.name == hoje]
+    return {
+        "gravacoes": len(gravacoes),
+        "bytes": sum(c.stat().st_size for c in gravacoes),
+        "de_hoje": len(de_hoje),
+        "bytes_de_hoje": sum(c.stat().st_size for c in de_hoje),
+    }
+
+
+def liberar_espaco(pasta_provas: Path, hoje: str, incluir_hoje: bool) -> dict[str, int]:
+    """Apaga as gravações decodificadas (as de hoje só com `incluir_hoje`).
+
+    Os resultados ficam; o que se perde é poder reprocessar a gravação.
+    """
+    apagadas, liberados = 0, 0
+    for c in gravacoes_decodificadas(pasta_provas):
+        if c.parent.name == hoje and not incluir_hoje:
+            continue
+        liberados += c.stat().st_size
+        c.unlink()
+        apagadas += 1
+    return {"apagadas": apagadas, "bytes": liberados}
