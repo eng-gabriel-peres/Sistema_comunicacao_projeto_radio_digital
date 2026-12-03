@@ -225,6 +225,7 @@ async function consultarEstado() {
   }
   est.tarefa = t;
   desenharFaixa(t);
+  avisarEtapa(t);
   desenharLog(t);
   desenharNoAr(t);
   desenharRecebendo(t);
@@ -734,3 +735,80 @@ function desenharRecebendo(t) {
     if (xs.length) grafico($(".rx-grafico", el), xs, ys, { barras: true, rotuloX: "s da gravação · kbit/s" });
   });
 }
+
+/* ---------- aviso sonoro: PRONTO, NO AR, fim e erro (ninguém precisa ficar olhando a tela) ---------- */
+// O som é gerado pelo próprio navegador (Web Audio), sem arquivo. O navegador só libera o som
+// depois de um clique na página: o primeiro clique (por exemplo, no TRANSMITIR) já libera.
+const SONS = {
+  pronto: [[880, 0.18], [0, 0.08], [880, 0.18], [0, 0.08], [1320, 0.45]], // três bipes: avise o RX
+  no_ar: [[660, 0.6]],
+  gravando: [[660, 0.25]],
+  concluido: [[523, 0.15], [659, 0.15], [784, 0.3]],
+  erro: [[220, 0.35], [0, 0.1], [180, 0.5]],
+};
+let audio = null;
+let somLigado = (() => { try { return localStorage.getItem("som") !== "desligado"; } catch { return true; } })();
+function liberarSom() {
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === "suspended") audio.resume();
+  } catch { audio = null; }
+}
+function tocar(nome) {
+  if (!somLigado || !SONS[nome]) return;
+  liberarSom();
+  if (!audio) return;
+  let t = audio.currentTime + 0.02;
+  for (const [freq, dur] of SONS[nome]) {
+    if (freq > 0) {
+      const osc = audio.createOscillator(), ganho = audio.createGain();
+      osc.type = "square";
+      osc.frequency.value = freq;
+      ganho.gain.setValueAtTime(0.0001, t);
+      ganho.gain.exponentialRampToValueAtTime(0.25, t + 0.01);
+      ganho.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(ganho).connect(audio.destination);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    }
+    t += dur;
+  }
+}
+const TITULO = document.title;
+let piscar = null;
+function piscarTitulo(texto, segundos) {
+  clearInterval(piscar);
+  let n = 0;
+  piscar = setInterval(() => {
+    document.title = n % 2 ? TITULO : texto;
+    if (++n > segundos * 2) { clearInterval(piscar); document.title = TITULO; }
+  }, 500);
+}
+const etapasAvisadas = { id: null, etapa: null };
+function avisarEtapa(t) {
+  if (!t) return;
+  if (etapasAvisadas.id !== t.id) { etapasAvisadas.id = t.id; etapasAvisadas.etapa = t.etapa; return; }
+  if (etapasAvisadas.etapa === t.etapa) return;
+  etapasAvisadas.etapa = t.etapa;
+  const nome = t.etapa === "pronto" ? "pronto" : t.etapa === "no_ar" ? "no_ar"
+    : t.etapa === "gravando" ? "gravando" : t.etapa === "concluido" ? "concluido" : t.etapa === "erro" ? "erro" : null;
+  if (!nome) return;
+  tocar(nome);
+  if (nome === "pronto") {
+    setTimeout(() => tocar("pronto"), 1500); // repete: não dá para perder
+    piscarTitulo("🔔 PRONTO: GRAVE NO RX", 10);
+  }
+}
+document.addEventListener("click", liberarSom, { capture: true });
+function desenharSom() {
+  const chip = $("#chip-som");
+  chip.textContent = somLigado ? "Som: ligado" : "Som: desligado";
+  chip.classList.toggle("ok", somLigado);
+}
+$("#chip-som").addEventListener("click", () => {
+  somLigado = !somLigado;
+  try { localStorage.setItem("som", somLigado ? "ligado" : "desligado"); } catch { /* sem armazenamento: vale só nesta aba */ }
+  desenharSom();
+  if (somLigado) tocar("pronto"); // ao ligar, toca o aviso para conferir o volume
+});
+desenharSom();

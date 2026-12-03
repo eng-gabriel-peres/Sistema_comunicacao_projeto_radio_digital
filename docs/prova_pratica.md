@@ -54,6 +54,8 @@ Na página **Início**, clique em **TX · transmissão** (Gabriel) ou **RX · re
 
 **Recebendo agora (RX):** o RTL grava a janela inteira e depois decodifica de 2 em 2 segundos. Enquanto decodifica, o cartão mostra os pacotes certos, o goodput até agora, quanto da gravação já foi lido e um gráfico da velocidade em cada trecho, que vai se formando na hora (um buraco no gráfico é o sinal que caiu naquele momento).
 
+**Aviso sonoro:** no PC do TX, o painel toca três bipes no **PRONTO** (e repete depois de 1,5 s), um bipe longo no **NO AR**, uma melodia curta no fim e um som grave em caso de erro. No PRONTO, o título da aba também pisca "PRONTO: GRAVE NO RX". Ouviu os bipes, o Gabriel avisa o Heitor, e ele clica em GRAVAR. O botão "Som" no topo liga e desliga o aviso; ao ligar, ele toca o aviso para conferir o volume. O navegador só libera o som depois do primeiro clique na página (o próprio TRANSMITIR já libera).
+
 **O que está acontecendo:** nas páginas das provas, o cartão com as últimas linhas do log, ao vivo e coloridas (verde é passo bom, laranja é aviso, vermelho é erro). Quando aparece um erro conhecido, o painel explica com o que fazer: "Pluto não encontrado: confira o cabo USB...", "RTL-SDR não abriu: feche o SDR#...". A faixa do topo mostra a mesma explicação. Sem Pluto, o TX avisa antes de dizer PRONTO, então o RX nunca grava à toa.
 
 **Outras páginas:**
