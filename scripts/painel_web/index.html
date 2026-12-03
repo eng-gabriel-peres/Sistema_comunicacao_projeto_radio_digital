@@ -342,7 +342,7 @@
         <p class="mudo">Um tom limpo para o RX medir o erro do oscilador.</p>
         <div class="campos">
           <label>Frequência do tom (Hz)<input id="tom-freq" type="number" value="919750000" step="1000"></label>
-          <label>Duração (s)<input id="tom-duracao" type="number" value="120"></label>
+          <label>Duração (min)<input id="tom-duracao" type="number" value="2" step="any" min="0.5"></label>
         </div>
         <button class="botao" id="botao-tom">Transmitir tom</button>
       </div>
@@ -351,7 +351,7 @@
         <p class="mudo">Com o tom do TX no ar. O RTL deve estar ligado há uns 10 minutos.</p>
         <div class="campos">
           <label>Frequência do tom (Hz)<input id="cal-freq" type="number" value="919750000" step="1000"></label>
-          <label>Minutos ligado<input id="cal-minutos" type="number" value="10"></label>
+          <label>RTL ligado há (min)<input id="cal-minutos" type="number" value="10"></label>
         </div>
         <button class="botao" id="botao-calibrar">Calibrar</button>
       </div>

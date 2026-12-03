@@ -603,7 +603,7 @@ function ligar() {
     const distancias = Object.fromEntries($$("#tabela-posicoes input").map((i) => [i.dataset.posicao, i.value]));
     acao("/api/alcance", { pasta: $("#pasta-alcance").value, distancias }).then(atualizarEstado);
   });
-  $("#botao-tom").addEventListener("click", () => acao("/api/tom", { freq_tom_hz: num($("#tom-freq").value), duracao_s: num($("#tom-duracao").value), uri: $("#uri").value.trim() }).then(atualizarEstado));
+  $("#botao-tom").addEventListener("click", () => acao("/api/tom", { freq_tom_hz: num($("#tom-freq").value), duracao_s: num($("#tom-duracao").value) * 60, uri: $("#uri").value.trim() }).then(atualizarEstado));
   $("#botao-calibrar").addEventListener("click", () => acao("/api/calibrar", { freq_tom_hz: num($("#cal-freq").value), minutos_ligado: num($("#cal-minutos").value) }).then(atualizarEstado));
   $("#botao-aplicar").addEventListener("click", async () => { const r = await acao("/api/aplicar_calibracao", { ppm: num($("#botao-aplicar").dataset.ppm) }, "Correção gravada no rtl.toml"); if (r) carregarCalibracao(); });
   $("#entrada-arquivo").addEventListener("change", (ev) => { enviarArquivo(ev.target.files[0]); ev.target.value = ""; });
