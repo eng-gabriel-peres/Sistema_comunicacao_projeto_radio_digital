@@ -8,9 +8,6 @@ Construímos um **enlace de rádio digital de um sentido**: o ADALM-Pluto transm
 
 | O quê | Resultado medido no ar |
 |---|---|
-| **Dia da prova (10/12), prova A**, 8-PSK, dois PCs | **1 769,6 kbit/s**, PER de 0,52%, banda a 99% de 728 kHz, arquivo do professor recuperado **idêntico** |
-| **Dia da prova (10/12), prova B**, DBPSK com FEC, P3 | **694 de 694 pacotes**, PER de 0, 11,8 kbit/s, arquivo **idêntico** |
-| Prova B na área externa (03/12), 142 m medidos com trena | **691 de 694 pacotes**, PER de 0,43%, 11,8 kbit/s |
 | Prova A (velocidade), DQPSK, dois PCs | **1 209,6 kbit/s**, PER de 0,68%, banda a 99% de 758 kHz |
 | Prova A, DQPSK, um PC | **1 217,7 kbit/s**, PER de 0,017%, banda de 748 kHz |
 | Prova A, 8-PSK coerente | **1 777,6 kbit/s**, PER de 0,064%, banda de 747 kHz |
@@ -19,7 +16,7 @@ Construímos um **enlace de rádio digital de um sentido**: o ADALM-Pluto transm
 
 Na mesma banda de 1 MHz, saímos de **7,3 kbit/s** (a referência) para **1 777,6 kbit/s**: 240 vezes mais. Na prova B, o perfil escolhido precisa de **25 dB a menos de sinal** que o da prova A, o que dá cerca de 18 vezes a distância no espaço livre.
 
-**Como trabalhamos.** O projeto foi feito em **blocos**, cada um num ramo do git, com tag anotada (de `bloco-00` a `bloco-52`). Nenhum commit entrou sem passar pelo **portão de qualidade**: formatação, lint, tipagem estrita, regras de código seguro da NASA e 392 testes automáticos. Cada decisão importante ganhou um **teste de mutante**: estragamos o código de propósito e conferimos que um teste percebe. Cada resultado guarda a versão do código que o gerou. Usamos IA (Claude) como ferramenta de desenvolvimento, bloco a bloco; o registro de como pedimos, o que saiu e como verificamos está no Anexo A.
+**Como trabalhamos.** O projeto foi feito em **blocos**, cada um num ramo do git, com tag anotada (de `bloco-00` a `bloco-42`). Nenhum commit entrou sem passar pelo **portão de qualidade**: formatação, lint, tipagem estrita, regras de código seguro da NASA e mais de 380 testes automáticos. Cada decisão importante ganhou um **teste de mutante**: estragamos o código de propósito e conferimos que um teste percebe. Cada resultado guarda a versão do código que o gerou. Usamos IA (Claude) como ferramenta de desenvolvimento, bloco a bloco; o registro de como pedimos, o que saiu e como verificamos está no Anexo A.
 
 ## 2. Como o sistema funciona
 
@@ -185,22 +182,6 @@ A Figura 5 é o resultado da 8-PSK no painel, com o veredito, o diagnóstico, as
 ![Resultado da 8-PSK no painel](figuras/painel/painel_resultado_a.png)
 *Figura 5: a 8-PSK no ar (25/11), aberta no painel: PASSA com 1 777,6 kbit/s e PER de 0,064%.*
 
-### 6.1 Dois PCs na sala (03/12) e o dia da prova (10/12)
-
-| Ensaio | Perfil | Certos / transmitidos | PER | Goodput | Banda a 99% |
-|---|---|---|---|---|---|
-| 03/12, sala, dois PCs | 8-PSK | 104 100 (pela sequência) | 0,12% | **1 776,6 kbit/s** | 748 kHz |
-| 03/12, o mesmo | DQPSK | 71 356 (pela sequência) | 0,004% | 1 217,8 kbit/s | 735 kHz |
-| 03/12, o mesmo | DQPSK com FEC | 36 703 (pela sequência) | 0 | 626,4 kbit/s | 736 kHz |
-| **10/12, prova** | **8-PSK** | **103 686 / 104 224** | **0,52%** | **1 769,6 kbit/s** | **728 kHz** |
-
-Na prova, o TX transmitiu o arquivo do professor (`sdr_file.enc`, 28 432 bytes, 223 pedaços de 128 bytes) em voltas durante os 60 s: 104 224 pacotes. A PER e o goodput da linha de 10/12 são a conta exata, com o log do TX contra a saída do RX (`avaliar.py`): **nenhum pacote com conteúdo errado, nenhum espúrio, nenhum duplicado**. Os 538 pacotes que faltaram incluem os 55 primeiros, que saíram antes de o RX começar a gravar. Com os pacotes que chegaram, o RX refez o arquivo do professor **idêntico ao original, byte a byte** (o mesmo SHA-256, `4fc55cb1…6985d7`).
-
-O sinal chegou mais fraco que em 03/12 (C/N0 de 81,1 dB-Hz, 7 dB abaixo): o diagnóstico do painel avisou que a 8-PSK estava 3 dB abaixo da folga recomendada e sugeriu a DQPSK. Mesmo assim a 8-PSK passou, com PER de 0,52% contra o limite de 1%.
-
-![Prova A no dia da prova](figuras/painel/prova_10dez_resultado_a.png)
-*Figura 6: a prova A no dia da prova (10/12), aberta no painel do RX: PASSA com 103 686 pacotes e 1 769,6 kbit/s na 8-PSK, com as verificações do diagnóstico. A PER do painel (0,464%) é a estimada pelos buracos de sequência a partir do primeiro pacote gravado; a conta exata com o log do TX dá 0,52%.*
-
 ## 7. Resultados de alcance (prova B)
 
 ### 7.1 No ar
@@ -212,39 +193,23 @@ O sinal chegou mais fraco que em 03/12 (C/N0 de 81,1 dB-Hz, 7 dB abaixo): o diag
 | Casa, o mesmo | −57 dB | 519 / 694 | 25,2% |
 | Dois PCs, antenas a cerca de 1 m | −40 dB | 693 / 694 | 0,14% |
 | Corredor externo (26/11), P2, RTL recém-ligado | 0 dB | 660 / 694 | 4,9% |
-| **Área externa (03/12), P2 a 142 m (trena)** | 0 dB | **691 / 694** (pela sequência) | **0,43%** |
 
 Os ensaios em casa simulam a distância pela atenuação do Pluto, com as antenas a cerca de 1 m: o enlace **não perdeu nenhum pacote até −53 dB** e perdeu 25% a −57 dB. Na prova o TX vai a 0 dB, então sobram cerca de 53 dB de margem sobre o enlace de 1 m. No espaço livre isso daria centenas de metros (10^(53/20) ≈ 450 vezes 1 m); é um limite otimista, porque perto do chão e com obstáculos o sinal cai mais rápido que no espaço livre.
 
 ![Prova B no ar](figuras/relatorio/prova_b_ar_25nov.png)
-*Figura 7: prova B no ar (25/11, casa, TX a −40 dB): o sinal estreito em +375 kHz, com banda a 99% de 22,9 kHz, e de 11 a 12 pacotes por segundo nos 60 s.*
+*Figura 6: prova B no ar (25/11, casa, TX a −40 dB): o sinal estreito em +375 kHz, com banda a 99% de 22,9 kHz, e de 11 a 12 pacotes por segundo nos 60 s.*
 
 ### 7.2 Dois problemas que só o ar mostrou
 
 - **Interferência de aparelhos ISM** em surtos, numa grade de 500 kHz (919,25 e 919,75 MHz), no laboratório e em casa: a prova B perdia pacotes em rajadas. Movemos a prova B para **919,875 MHz** e criamos o `escolher_canal.py`, que mede os candidatos com o TX desligado.
 - **RTL frio no corredor:** o offset foi a 2 080 Hz (cerca de 180 Hz com o RTL quente), e a busca de ±3 kHz perdia os quadros enquanto ele esquentava (P2 com 4,9% de PER **com sinal de sobra**, Eb/N0 de 23,8 dB). Ampliamos a busca para **±10 kHz**. Com gravações reais e um offset somado em rampa de 1 a 9 kHz, a busca de 3 kHz recebeu 61 de 205 quadros e a de 10 kHz recebeu **205 de 205**, sem nenhuma detecção falsa só com ruído.
 
-### 7.3 O dia da prova (10/12)
+### 7.3 Distância sem trena
 
-| Posição | Certos / transmitidos | PER | Goodput | Arquivo do professor | O que o diagnóstico apontou |
-|---|---|---|---|---|---|
-| P2 (11:06) | 687 / 694 | 1,01% | 11,7 kbit/s | idêntico | sinal bom (Eb/N0 de 12,5 dB); faltaram 7 pacotes, 0,01% acima do limite |
-| P2 (11:22) | 555 / 694 | 20,0% | 9,5 kbit/s | idêntico | o RX começou a gravar depois do TX e perdeu o começo |
-| **P3** | **694 / 694** | **0** | **11,8 kbit/s** | **idêntico** | tudo dentro do esperado, C/N0 de 75,8 dB-Hz |
-| P4 | 51 / 694 | 92,7% | 0,9 kbit/s | 22% | interferência forte em −202 kHz e o nosso sinal 13,4 dB abaixo do da P3 |
-| P5 | 221 / 694 | 68,2% | 3,8 kbit/s | 70% | sinal perto do ruído, caindo entre 10 e 17 s: limite do alcance |
+Na área externa não sabemos a distância exata de cada ponto. O rádio não mede metros, mas o sinal cai com a distância (Friis): **cada 6 dB a menos de C/N0 é o dobro da distância**. Basta informar a distância de uma posição (medida com trena, por passos ou pelo mapa); as outras ganham **d = d_ref × 10^((C/N0_ref − C/N0) / 20)**, com a faixa provável (expoente de 2 a 3 e ±3 dB de variação do sinal). Numa simulação com a P1 a 10 m, a P2 com 6 dB a menos deu **≈ 20 m (13 a 28 m)**. A medida sempre vale mais que a estimada; a estimada serve para saber até onde o enlace foi quando ninguém mediu. O alcance máximo é o da última posição que passou.
 
-A PER e o goodput são a conta exata com o log do TX. Em nenhum ensaio passou um pacote com conteúdo errado: o CRC rejeitou todos os quadros corrompidos. Mesmo nas posições que não passaram, os pedaços que chegaram estão certos, e o arquivo se completa juntando as voltas, porque o TX repete o arquivo durante os 60 s. **As distâncias de P2 a P5 não foram anotadas no dia**, por isso esta tabela não tem metros; a distância medida com trena é a de 03/12 (142 m), na Figura 9.
-
-![Prova B no dia da prova](figuras/painel/prova_10dez_resultado_b.png)
-*Figura 8: a prova B no dia da prova (10/12), posição P3, aberta no painel do RX: PASSA com 694 de 694 pacotes, 11,8 kbit/s e PER de 0, sem nenhum alerta no diagnóstico.*
-
-### 7.4 Distância sem trena
-
-Na área externa não sabemos a distância exata de cada ponto. O rádio não mede metros, mas o sinal cai com a distância (Friis): **cada 6 dB a menos de C/N0 é o dobro da distância**. Basta informar a distância de uma posição (medida com trena, por passos ou pelo mapa); as outras ganham **d = d_ref × 10^((C/N0_ref − C/N0) / 20)**, com a faixa provável (expoente de 2 a 3 e ±3 dB de variação do sinal). Numa simulação com a P1 a 10 m, a P2 com 6 dB a menos deu **≈ 20 m (13 a 28 m)**. No ar, usando a sala a 1 m como régua, a P2 de 03/12 foi estimada em cerca de 34 m, contra 142 m na trena: perto das antenas o sinal varia muito com reflexões e com a posição, então a régua boa é uma posição longe. A medida sempre vale mais que a estimada; a estimada serve para saber até onde o enlace foi quando ninguém mediu. O alcance máximo é o da última posição que passou.
-
-![Relatório de alcance no painel](figuras/painel/ensaio_03dez_alcance.png)
-*Figura 9: relatório de alcance do painel com a área externa de 03/12: a P2, a 142 m medidos com trena, passou com 11,8 kbit/s e PER de 0,43% (acima do mínimo de 10 kbit/s e abaixo da PER máxima de 1%).*
+![Relatório de alcance no painel](figuras/painel/painel_alcance.png)
+*Figura 7: relatório de alcance do painel com o ensaio de 25/11 em casa. Ali as posições são níveis de atenuação do TX (−40 a −57 dB) com distâncias de exemplo; a medição da área externa substitui esta figura.*
 
 ## 8. O painel da prova
 
@@ -253,18 +218,18 @@ Na área externa não sabemos a distância exata de cada ponto. O rádio não me
 No ensaio de 25 e 26/11, os erros vieram do jeito de rodar, não do enlace: gravar fora da janela do TX, perfil diferente nos dois PCs, uma gravação de 0 pacotes misturada às boas, o endereço do Pluto errado. A ideia do Heitor foi tirar o terminal da prova: o painel (`painel.bat`) abre no navegador, sem internet, e roda por baixo os mesmos scripts. Cada PC escolhe o seu papel (TX ou RX) e só vê os botões do seu lado.
 
 ![Início do painel](figuras/painel/painel_inicio.png)
-*Figura 10: o início do painel, com a escolha do papel do PC e as regras da prova.*
+*Figura 8: o início do painel, com a escolha do papel do PC e as regras da prova.*
 
 ![Arquivo do professor](figuras/painel/painel_arquivo.png)
-*Figura 11: o arquivo do professor. Ele é arrastado para a página e fica numa pasta do projeto; o painel mostra o tamanho, os pacotes, como o TX lê o arquivo e quanto tempo ele leva no ar em cada perfil.*
+*Figura 9: o arquivo do professor. Ele é arrastado para a página e fica numa pasta do projeto; o painel mostra o tamanho, os pacotes, como o TX lê o arquivo e quanto tempo ele leva no ar em cada perfil.*
 
 ![Prova A no lado do TX](figuras/painel/painel_prova_a_tx.png)
-*Figura 12: a prova A no lado do TX: perfil recomendado pelo teste rápido, potência sempre máxima e o melhor resultado da sala.*
+*Figura 10: a prova A no lado do TX: perfil recomendado pelo teste rápido, potência sempre máxima e o melhor resultado da sala.*
 
 ![RX recebendo](figuras/painel/painel_rx_recebendo.png)
-*Figura 13: o RX decodificando: pacotes certos, goodput até agora e a velocidade em cada trecho de 2 s, subindo enquanto ele decodifica (ensaio simulado).*
+*Figura 11: o RX decodificando: pacotes certos, goodput até agora e a velocidade em cada trecho de 2 s, subindo enquanto ele decodifica (ensaio simulado).*
 
-![TX no ar](figuras/painel/painel_tx_no_ar.png) *Figura 14: o TX no ar, com o pedaço do arquivo que está saindo, o pacote, a volta do arquivo e a taxa.*
+![TX no ar](figuras/painel/painel_tx_no_ar.png) *Figura 12: o TX no ar, com o pedaço do arquivo que está saindo, o pacote, a volta do arquivo e a taxa.*
 
 ### 8.2 Diagnóstico: por que não passou
 
@@ -289,14 +254,42 @@ Os erros dos scripts aparecem traduzidos no log ao vivo. Por exemplo, "Pluto nã
 | Antenas afastadas: 11 dB a menos e nada passou | ensaio com dois PCs | TX no máximo e teste rápido que escolhe o perfil |
 | RTL frio: offset de 2 kHz no corredor | prova B externa | busca de offset de ±10 kHz |
 | Pluto em outro endereço ("No device found") | primeiro uso do painel | o TX procura o Pluto ligado |
-| No dia da prova, o RTL do PC do RX parou de responder pela USB (`i2c wr failed -6`): gravou 70 s sem o sinal | 0 pacotes na primeira tentativa da prova A | RTL reconectado e trocado; o diagnóstico separa esse caso ("sinal do TX não recebido") |
-| RX começando a gravar depois do TX | P2 de 10/12 com 20% de PER e o sinal bom | o diagnóstico aponta "perdeu o começo"; a regra é gravar no PRONTO do TX |
 
 Quase todos foram achados por um teste, um mutante sobrevivente, um ensaio que não bateu com a teoria ou uma prova simulada de ponta a ponta antes de virarem problema na prova.
 
-## 10. Conclusão e o que melhorar
+## 10. O dia da prova (10/12)
 
-No dia da prova (10/12) o enlace passou nas duas: na prova A, 1 769,6 kbit/s com a 8-PSK e PER de 0,52%; na prova B, 694 de 694 pacotes; nos dois casos o arquivo do professor foi refeito idêntico ao original. O enlace funciona nas duas provas, em dois computadores, e os números no ar batem com a simulação: na prova A, 1 217,7 kbit/s com a DQPSK e 1 777,6 kbit/s com a 8-PSK, contra 7,3 kbit/s da referência; na prova B, 25 dB a menos de sinal necessário, sem perda até −53 dB de atenuação num enlace de mesa. O que mais pesou foi **medir antes de decidir**: cada escolha (pulso, taxa, modulação, FEC, limiar, busca de offset) veio de uma conta conferida num ensaio.
+No dia da prova, o TX transmitiu o arquivo do professor (`sdr_file.enc`, 28 432 bytes, 223 pacotes de 128 bytes), repetido durante os 60 s. A PER e o goodput abaixo são a conta exata, com o log do TX contra a saída do RX.
+
+### 10.1 Prova A (velocidade)
+
+| Perfil | Certos / transmitidos | PER | Goodput | Banda a 99% | Resultado |
+|---|---|---|---|---|---|
+| 8-PSK | 103 686 / 104 224 | 0,52% | **1 769,6 kbit/s** | 728 kHz | **PASSA** |
+
+Com os pacotes recebidos, o RX refez o arquivo do professor **idêntico ao original**, byte a byte.
+
+![Prova A no dia da prova](figuras/painel/prova_10dez_resultado_a.png)
+*Figura 13: a prova A no dia da prova, aberta no painel do RX: PASSA com 1 769,6 kbit/s na 8-PSK.*
+
+### 10.2 Prova B (distância)
+
+| Posição | Certos / transmitidos | PER | Goodput | Resultado |
+|---|---|---|---|---|
+| P2 | 687 / 694 | 1,01% | 11,7 kbit/s | não passou |
+| P2, repetida | 555 / 694 | 20,0% | 9,5 kbit/s | não passou (o RX começou a gravar depois do TX) |
+| **P3** | **694 / 694** | **0** | **11,8 kbit/s** | **PASSA** |
+| P4 | 51 / 694 | 92,7% | 0,9 kbit/s | não passou |
+| P5 | 221 / 694 | 68,2% | 3,8 kbit/s | não passou |
+
+A posição mais longe que passou foi a P3, com todos os pacotes certos e o arquivo do professor **idêntico ao original**. As distâncias das posições não foram anotadas no dia.
+
+![Prova B no dia da prova](figuras/painel/prova_10dez_resultado_b.png)
+*Figura 14: a prova B no dia da prova, posição P3, aberta no painel do RX: PASSA com 694 de 694 pacotes e 11,8 kbit/s.*
+
+## 11. Conclusão e o que melhorar
+
+O enlace funciona nas duas provas, em dois computadores, e os números no ar batem com a simulação: na prova A, 1 217,7 kbit/s com a DQPSK e 1 777,6 kbit/s com a 8-PSK, contra 7,3 kbit/s da referência; na prova B, 25 dB a menos de sinal necessário, sem perda até −53 dB de atenuação num enlace de mesa. O que mais pesou foi **medir antes de decidir**: cada escolha (pulso, taxa, modulação, FEC, limiar, busca de offset) veio de uma conta conferida num ensaio.
 
 O que dá para melhorar:
 
