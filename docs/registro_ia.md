@@ -120,7 +120,7 @@ Quando algo falhava, colávamos a saída real do comando e pedíamos a causa pel
 | 26/11 | ensaio com dois PCs: primeiro 5 pacotes, depois PER de 97% | as antenas estavam afastadas e o sinal chegava 11 dB mais fraco. A primeira hipótese da IA (modulação trocada no TX) estava errada e foi retirada depois de olhar os dados | TX mais forte e antenas mais perto: 693 de 694 pacotes |
 | 26/11 | a P2 não passou no corredor: "o que fizemos de errado?" e "faça a compensação de offset adequada, sem depender de uma janela de tempo" | o RTL recém-ligado andou até 2 kHz de offset, fora da busca de ±3 kHz, mesmo com sinal de sobra (Eb/N0 de 23,8 dB) | busca de offset ampliada para ±10 kHz; nas gravações reais, de 61 para 205 de 205 quadros |
 | 02/12 | o teste manual deu "No device found" | o Pluto em uso estava no endereço de fábrica, não no da bancada | o TX passou a procurar o Pluto ligado; teste com um Pluto falso nos dois endereços |
-| 10/12 | no dia da prova: "está dando falha na parte do PC do Heitor com o RX, não está reconhecendo a calibração" | o RTL mostrava erros de comunicação USB (`i2c wr failed`) e a calibração saía ambígua | o diagnóstico apontou o RTL e a ligação USB, não o código, e a recomendação foi trocar de RTL; depois disso a prova A rodou e passou (capítulo 10) |
+| 10/12 | no dia da prova: "está dando falha na parte do PC do Heitor com o RX, não está reconhecendo a calibração" | o RTL mostrava erros de comunicação USB (`i2c wr failed`) e a calibração saía ambígua | o diagnóstico apontou o RTL e a ligação USB, não o código; trocamos o RTL pelo outro da equipe e a prova A passou (capítulo 10) |
 
 ## Observação
 
